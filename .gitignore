@@ -1,0 +1,16 @@
+# Machine-specific config (never commit)
+machine.local.json
+
+# Personal workbench data (decoupled from Git; sync via Google Drive / external dataDir)
+data/
+
+# Runtime logs (per-machine JSONL)
+logs/
+
+# Temporary atomic-write artifacts
+*.tmp
+*.tmp.*
+
+# OS clutter
+.DS_Store
+Thumbs.db

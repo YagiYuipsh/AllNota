@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "personal",
+      "label": "Personal",
+      "description": "个人规划与私密事务（默认隐私隔离）"
+    },
+    {
+      "id": "study",
+      "label": "学习与课程",
+      "description": "学习资料目录与课程作业 DDL"
+    },
+    {
+      "id": "projects",
+      "label": "开发项目",
+      "description": "活跃与暂停的代码项目"
+    },
+    {
+      "id": "playground",
+      "label": "实验与创意",
+      "description": "灵感原型与创意实验项目"
+    }
+  ],
+  "projects": [
+    {
+      "id": "allnota",
+      "name": "AllNota 工作台",
+      "domain": "projects",
+      "status": "active",
+      "isPrivate": false,
+      "relativePath": "projects/active/AllNota",
+      "syncRepo": true,
+      "syncPriority": 1,
+      "docs": [
+        "AGENTS.md",
+        "docs/troubleshooting-log.md",
+        "README.md"
+      ],
+      "links": []
+    },
+    {
+      "id": "personal-notes",
+      "name": "个人规划与私密笔记",
+      "domain": "personal",
+      "status": "active",
+      "isPrivate": true,
+      "relativePath": "personal/notes",
+      "repoRelativePath": "personal",
+      "syncRepo": true,
+      "syncPriority": 2,
+      "docs": [
+        "README.md"
+      ],
+      "links": []
+    },
+    {
+      "id": "study-courses",
+      "name": "课程学习与作业 DDL",
+      "domain": "study",
+      "status": "active",
+      "isPrivate": false,
+      "externalRootKey": "academicRoot",
+      "syncRepo": false,
+      "requiresCourseForDeadline": true,
+      "docs": [],
+      "links": []
+    },
+    {
+      "id": "demo-web-app",
+      "name": "示例活跃项目",
+      "domain": "projects",
+      "status": "active",
+      "isPrivate": false,
+      "relativePath": "projects/active/demo-web-app",
+      "syncRepo": true,
+      "syncPriority": 3,
+      "docs": [
+        "README.md"
+      ],
+      "links": []
+    },
+    {
+      "id": "demo-paused-app",
+      "name": "示例暂停项目",
+      "domain": "projects",
+      "status": "paused",
+      "isPrivate": false,
+      "relativePath": "projects/paused/demo-paused-app",
+      "syncRepo": true,
+      "syncPriority": 4,
+      "docs": [
+        "README.md"
+      ],
+      "links": []
+    },
+    {
+      "id": "demo-sandbox",
+      "name": "创意实验项目",
+      "domain": "playground",
+      "status": "active",
+      "isPrivate": false,
+      "relativePath": "projects/active/demo-sandbox",
+      "syncRepo": false,
+      "docs": [
+        "README.md"
+      ],
+      "links": []
+    }
+  ]
+}

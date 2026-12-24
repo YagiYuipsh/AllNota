@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "ignoredDirPatterns": [
+    "^tmp",
+    "^_pdf_utf8$",
+    "^__pycache__$",
+    "^node_modules$",
+    "^\\.git$"
+  ],
+  "courses": {}
+}

@@ -1,0 +1,238 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  createRuntimeContext,
+  loadLocalConfig,
+  loadWorkspaceConfig,
+  UNSORTED_BUCKET,
+} from './services/config.js';
+import { getAllNotaDataGitStatus } from './services/git-meta.js';
+import { createLogger, readRecentLogAlerts } from './services/logger.js';
+import { getRecordDir, readRecordsInDir } from './services/store.js';
+import { formatBeijingISO } from './services/time.js';
+
+function checkPortStatus(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        resolve({ inUse: true, message: `端口 ${port} 已被占用（若 Web 服务已启动属正常）` });
+      } else {
+        resolve({ inUse: false, error: err.message });
+      }
+    });
+    server.once('listening', () => {
+      server.close(() => resolve({ inUse: false, message: `端口 ${port} 空闲可用` }));
+    });
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+function checkMcpRegistration(ctx) {
+  const mcpConfigPath = path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+  const expectedScript = path.resolve(ctx.appRoot, 'src', 'mcp-server.js');
+  if (!fs.existsSync(mcpConfigPath)) {
+    return {
+      status: 'warn',
+      message: `未找到全局 MCP 配置文件（${mcpConfigPath}），可运行 scripts/setup-mcp.ps1 注册`,
+    };
+  }
+  try {
+    const raw = fs.readFileSync(ctx.mcpConfigPath || mcpConfigPath, 'utf8').trim();
+    if (!raw) {
+      return {
+        status: 'warn',
+        message: 'mcp_config.json 当前为空，尚未注册 allnota，确认后可运行 scripts/setup-mcp.ps1 写入',
+      };
+    }
+    const parsed = JSON.parse(raw);
+    const entry = parsed?.mcpServers?.allnota;
+    if (!entry) {
+      return {
+        status: 'warn',
+        message: 'mcp_config.json 中尚未注册 allnota，确认后可运行 scripts/setup-mcp.ps1 写入',
+      };
+    }
+    const argPath = Array.isArray(entry.args) ? entry.args[0] : '';
+    const matchesCurrent = argPath && path.resolve(argPath).toLowerCase() === expectedScript.toLowerCase();
+    return {
+      status: matchesCurrent ? 'ok' : 'warn',
+      message: matchesCurrent
+        ? `已正确注册 allnota MCP -> ${expectedScript}`
+        : `已注册 allnota MCP，但指向路径不一致：${argPath}（期望 ${expectedScript}）`,
+    };
+  } catch (err) {
+    return { status: 'error', message: `mcp_config.json 解析失败：${err.message}` };
+  }
+}
+
+export async function runDoctor(options = {}) {
+  const ctx = createRuntimeContext(options);
+  const checks = [];
+
+  // 1. Node 版本
+  const major = Number.parseInt(process.versions.node.split('.')[0], 10);
+  checks.push({
+    name: 'node_version',
+    status: major >= 20 ? 'ok' : 'error',
+    message: `Node.js ${process.version}${major >= 20 ? '' : '（需要 >= 20.0.0）'}`,
+  });
+
+  // 2. 工作区根目录
+  const agentsExists = fs.existsSync(path.join(ctx.workspaceRoot, 'AGENTS.md'));
+  checks.push({
+    name: 'workspace_root',
+    status: agentsExists ? 'ok' : 'warn',
+    message: `${ctx.workspaceRoot}${agentsExists ? '（已识别 AGENTS.md）' : '（未找到 AGENTS.md）'}`,
+  });
+
+  // 3. machine.local.json
+  const localRes = loadLocalConfig(ctx);
+  checks.push({
+    name: 'local_config',
+    status: localRes.exists && localRes.valid ? 'ok' : 'warn',
+    message: !localRes.exists
+      ? `缺少 machine.local.json（将使用默认设备名 ${localRes.config.machineName}）`
+      : localRes.valid
+        ? `machineName=${localRes.config.machineName}, dataDir=${ctx.isExternalDataDir ? 'external' : 'local'}, port=${localRes.config.port}, logLevel=${localRes.config.logLevel}`
+        : `machine.local.json 格式错误：${localRes.error}`,
+  });
+
+  // 4. academicRoot
+  const academicRoot = localRes.config.academicRoot;
+  checks.push({
+    name: 'academic_root',
+    status: academicRoot && fs.existsSync(academicRoot) ? 'ok' : 'warn',
+    message: !academicRoot
+      ? '未配置 academicRoot'
+      : fs.existsSync(academicRoot)
+        ? `存在：${academicRoot}`
+        : `路径不存在：${academicRoot}`,
+  });
+
+  // 5. workspace.json + 损坏数据扫描
+  let workspace = null;
+  let corruptedFiles = [];
+  try {
+    workspace = loadWorkspaceConfig(ctx);
+    checks.push({
+      name: 'workspace_config',
+      status: 'ok',
+      message: `已加载 ${workspace.projects.length} 个合法项目 ID`,
+    });
+
+    const buckets = [...workspace.projects.map((p) => p.id), UNSORTED_BUCKET];
+    for (const bucket of buckets) {
+      for (const type of ['handoffs', 'deadlines', 'inbox']) {
+        const res = readRecordsInDir(getRecordDir(ctx, bucket, type), { baseDir: ctx.dataDir });
+        corruptedFiles.push(...res.corruptedFiles);
+      }
+    }
+    checks.push({
+      name: 'data_integrity',
+      status: corruptedFiles.length === 0 ? 'ok' : 'error',
+      message: corruptedFiles.length === 0
+        ? '所有数据记录 JSON 解析正常'
+        : `发现 ${corruptedFiles.length} 个损坏记录：${corruptedFiles.map((f) => f.path).join(', ')}`,
+    });
+  } catch (err) {
+    checks.push({
+      name: 'workspace_config',
+      status: 'error',
+      message: `workspace.json 读取失败：${err.message}`,
+    });
+  }
+
+  // 6. dataDir 可写性检查
+  const dataModeLabel = ctx.isExternalDataDir ? '外部同步目录' : '本机默认目录（不入 Git）';
+  try {
+    fs.mkdirSync(ctx.dataDir, { recursive: true });
+    const probe = path.join(ctx.dataDir, `.doctor-probe-${process.pid}.tmp`);
+    fs.writeFileSync(probe, 'ok', 'utf8');
+    fs.unlinkSync(probe);
+    checks.push({
+      name: 'data_writable',
+      status: 'ok',
+      message: `可读写 [${dataModeLabel}]：${ctx.dataDir}`,
+    });
+  } catch (err) {
+    checks.push({
+      name: 'data_writable',
+      status: 'error',
+      message: `数据目录不可写 [${dataModeLabel}]（${ctx.dataDir}）：${err.message}`,
+    });
+  }
+
+  // 7. Git 可用性与 AllNota 代码仓状态（个人数据已与 Git 解耦）
+  try {
+    const gitVersion = execFileSync('git', ['--version'], { encoding: 'utf8', windowsHide: true }).trim();
+    const gitStatus = getAllNotaDataGitStatus(ctx);
+    checks.push({
+      name: 'git_status',
+      status: gitStatus.ahead > 0 ? 'warn' : 'ok',
+      message: `${gitVersion} | 分支 ${gitStatus.branch || '未知'} | 代码仓 ahead ${gitStatus.ahead} / behind ${gitStatus.behind}（个人数据已与 Git 解耦）`,
+    });
+  } catch (err) {
+    checks.push({ name: 'git_status', status: 'error', message: `git 不可用：${err.message}` });
+  }
+
+  // 8. 端口状态
+  const portCheck = await checkPortStatus(localRes.config.port);
+  checks.push({
+    name: 'web_port',
+    status: portCheck.error ? 'error' : 'ok',
+    message: portCheck.error || portCheck.message,
+  });
+
+  // 9. MCP 全局注册检查（只读）
+  const mcpCheck = checkMcpRegistration(ctx);
+  checks.push({ name: 'mcp_registration', ...mcpCheck });
+
+  // 10. 最近日志告警
+  const recentAlerts = readRecentLogAlerts(ctx.logsDir, 20);
+  checks.push({
+    name: 'recent_log_alerts',
+    status: recentAlerts.length > 0 ? 'warn' : 'ok',
+    message: recentAlerts.length === 0 ? '最近无 warn/error 日志' : `最近共有 ${recentAlerts.length} 条 warn/error 日志`,
+  });
+
+  const hasError = checks.some((c) => c.status === 'error');
+  const hasWarn = checks.some((c) => c.status === 'warn');
+
+  return {
+    overall: hasError ? 'error' : hasWarn ? 'warn' : 'ok',
+    timestamp: formatBeijingISO(),
+    checks,
+    corruptedFiles,
+    recentAlerts,
+  };
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  const ctx = createRuntimeContext();
+  const localRes = loadLocalConfig(ctx);
+  const logger = createLogger({
+    logsDir: ctx.logsDir,
+    processType: 'doctor',
+    level: localRes.config.logLevel,
+  });
+  const report = await runDoctor();
+  const nonOk = report.checks.filter((c) => c.status !== 'ok').map((c) => `${c.name}:${c.status}`);
+  logger.info('doctor_executed', { overall: report.overall, nonOk });
+
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    const icon = { ok: '[OK]  ', warn: '[WARN]', error: '[ERR] ' };
+    console.log(`=== AllNota Doctor (${report.overall.toUpperCase()}) ===`);
+    for (const c of report.checks) {
+      console.log(`${icon[c.status] || '[?]   '} ${c.name.padEnd(20)} ${c.message}`);
+    }
+  }
+  process.exit(report.overall === 'error' ? 1 : 0);
+}

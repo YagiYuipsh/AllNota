@@ -1,0 +1,44 @@
+# AllNota 功能开发记录（Dev Log）
+
+> **作用**：为每次功能迭代/架构优化分配递增代号 `DEV-XXX`，与特性分支 `feat/DEV-XXX-<slug>` 及 Git Commit `[DEV-XXX]` 一一关联，配合 `--no-ff` 合并保留清晰的功能演进拓扑。
+>
+> *(注：故障排查与 Bug 修复使用 `TS-XXX` 代号，记录于 `docs/troubleshooting-log.md`。)*
+
+---
+
+## DEV-003 · 2026-12-25 · 工作台数据 `data/` 与 Git 解耦，支持外部同步目录（Google Drive）
+
+- **开发代号**：`DEV-003`
+- **关联分支**：`feat/DEV-003-external-datadir-sync`
+- **需求背景**：交接记录、DDL、Inbox 与项目 `paused` 状态日常频繁变动，纳入代码仓 Git 追踪会污染提交历史并需要手动推送；改为通过 `machine.local.json` 的 `dataDir` 指向 Google Drive 桌面版同步文件夹实现双机无感自动同步，代码仓仅保留 `data.example/` 模板。
+- **核心改动**：
+  1. `.gitignore` & `data.example/`：将 `data/` 移出 Git 追踪并加入 `.gitignore`，新增 `data.example/{workspace,academic-meta}.json` 作为新设备自动初始化模板。
+  2. `src/services/config.js`：`machine.local.json` 新增 `dataDir` 字段；`createRuntimeContext` 自动解析并按需从模板初始化数据目录；新增热切换与智能迁移（目标目录为空时自动迁移已有本地数据，目标目录已有 `workspace.json` 时直接复用不覆盖），且 `saveLocalConfig` / `updateProjectStatus` 补齐 `EPERM/EBUSY` 原子写重试以适配云盘锁。
+  3. `src/services/security.js`、`src/services/launcher.js` & `src/server.js`：将 `dataDir` 纳入资源管理器打开白名单；支持在设置弹窗保存 `dataDir` 后免重启热生效；`mcp-server.js` 同步感知最新 `dataDir`。
+  4. `src/services/git-meta.js`、`src/services/git-scanner.js`、`src/doctor.js`、`src/public/*`、`scripts/sync-data.ps1`：顶部栏与同步中心全面切换为外部数据目录/云盘状态提示，`AllNota` 回归纯粹代码仓，自检清晰输出数据存储模式与可写性。
+
+---
+
+## DEV-002 · 2026-12-25 · 工作台白天/黑夜主题切换（浅色/深色模式持久化）
+
+- **开发代号**：`DEV-002`
+- **关联分支**：`feat/DEV-002-theme-toggle`
+- **需求背景**：在白天或明亮环境下查看 AllNota 看板时，纯深色背景易反光，需要支持一键在白天（浅色）与黑夜（深色）模式之间切换并自动记忆本机偏好。
+- **核心改动**：
+  1. `src/public/styles.css`：将顶部栏、徽章、告警条、分段控件、弹窗、Toast 与代码预览等所有硬编码颜色全面收敛为语义 CSS 变量，并新增 `:root[data-theme="light"]` 高对比度白天配色与 `color-scheme` 适配（原生日期选择器/下拉框同步切换）。
+  2. `src/public/index.html`：在 `<head>` 首屏渲染前注入防闪烁（no-FOWT）主题初始化脚本与动态 `theme-color` meta；在顶部右侧操作栏新增「🌙 黑夜模式 / ☀️ 白天模式」切换按钮。
+  3. `src/public/js/app.js`：新增主题状态管理、`localStorage`（`allnota-theme`）持久化、多标签页 `storage` 实时同步，并清理弹窗中残留的深色内联色值。
+  4. `tests/server.test.js`：补充首页主题初始化脚本、切换按钮与浅色 CSS 变量校验用例。
+
+---
+
+## DEV-001 · 2026-12-25 · 项目 `active / paused` 免打扰状态开关（静默同步、拉取与提醒）
+
+- **开发代号**：`DEV-001`
+- **关联分支**：`feat/DEV-001-project-pause-mute`
+- **需求背景**：`active / paused` 不应绑定项目的物理文件夹位置，而应作为工作台层面的“提醒与同步忽略开关”（即使项目位于 `projects/active/` 下，设为 `paused` 后有未提交或未同步改动也不再提示或拉取）。
+- **核心改动**：
+  1. `src/services/config.js` & `workspace.json`：新增 `updateProjectStatus` 原子持久化状态切换（保护 `allnota` 自身固定为 `active`）。
+  2. `src/services/git-scanner.js`：默认跳过 `paused` 项目仓库的状态扫描与 `pullAllManagedReposFfOnly` 批量拉取；即使显式展开查看暂停仓，全局待同步告警统计与“有新提交未交接”黄标也严格忽略暂停仓。
+  3. `src/services/handoff-service.js` & `src/services/record-service.js`：全局 DDL 雷达与 `allnota_overview` 默认静默 `paused` 项目的待办提醒。
+  4. `src/server.js`、`src/public/*` & `src/mcp-server.js`：新增 `PATCH /api/projects/status`、卡片一键 `⏸ 设为暂停` / `▶ 恢复活跃` 按钮、暂停卡片虚线弱化与隐藏开关，以及 MCP 工具 `allnota_set_project_status`（共 8 个 MCP 工具）。

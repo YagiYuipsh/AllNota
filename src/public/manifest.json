@@ -1,0 +1,17 @@
+{
+  "name": "AllNota 个人工作台",
+  "short_name": "AllNota",
+  "description": "个人多任务管理、学习目录展开与跨设备 Agent 交接中枢",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d121b",
+  "theme_color": "#131a26",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

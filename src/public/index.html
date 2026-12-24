@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="allnota-token" content="{{ALLNOTA_SESSION_TOKEN}}" />
+  <meta name="theme-color" content="#131a26" />
+  <title>AllNota · 个人中枢工作台</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="/manifest.json" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('allnota-theme');
+        var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#ffffff' : '#131a26');
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-area">
+      <img src="/icon.svg" alt="AllNota" class="brand-icon" />
+      <div>
+        <div class="brand-title-row">
+          <span class="brand-title">AllNota</span>
+          <span id="machine-badge" class="badge badge-neutral">加载中...</span>
+        </div>
+        <div class="brand-sub">个人状态 · 快速 Portal · 跨设备交接中枢</div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="主导航">
+      <button class="nav-tab active" data-tab="overview">总览看板</button>
+      <button class="nav-tab" data-tab="academic">学习资料</button>
+      <button class="nav-tab" data-tab="sync">同步中心 <span id="nav-sync-dot" class="nav-dot hidden"></span></button>
+      <button class="nav-tab" data-tab="timeline">交接 &amp; 诊断</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button id="btn-data-dir" class="btn btn-ghost btn-sm" type="button" title="查看或配置工作台数据目录（支持 Google Drive 同步文件夹）">
+        💾 本地数据
+      </button>
+      <button id="btn-privacy-toggle" class="btn btn-ghost btn-sm" title="切换是否展开隐私板块详情">
+        🔒 隐私已折叠
+      </button>
+      <button id="btn-theme-toggle" class="btn btn-ghost btn-sm" type="button" title="当前为黑夜模式，点击切换为白天模式" aria-label="切换白天/黑夜模式">
+        🌙 黑夜模式
+      </button>
+      <button id="btn-open-settings" class="btn btn-ghost btn-sm" title="本机路径与设备名设置">
+        ⚙ 设置
+      </button>
+    </div>
+  </header>
+
+  <div id="corrupted-banner" class="alert-banner alert-danger hidden"></div>
+  <div id="toast-container" class="toast-container"></div>
+
+  <main class="main-container">
+    <!-- 视图 1：总览看板 -->
+    <section id="view-overview" class="view-section">
+      <div class="focus-grid">
+        <!-- 左：DDL 雷达 -->
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">⏰ DDL 雷达</h2>
+              <p class="panel-subtitle">课程作业 / 投递 / 阶段节点（仅检查名称重复，不限制同日多作业）</p>
+            </div>
+            <div class="segmented" id="ddl-filter-group">
+              <button class="seg-btn active" data-status="todo">待办</button>
+              <button class="seg-btn" data-status="done">已完成</button>
+              <button class="seg-btn" data-status="all">全部</button>
+            </div>
+          </div>
+
+          <div id="ddl-dup-banner" class="alert-inline alert-warn hidden"></div>
+
+          <form id="form-add-ddl" class="quick-form ddl-form">
+            <select id="ddl-project" required title="归属项目"></select>
+            <input id="ddl-course" type="text" placeholder="课程 (如 CS101)" class="input-course" />
+            <input id="ddl-title" type="text" placeholder="DDL 名称 (如 Assignment 1 / Lab 5)" required class="input-grow" />
+            <input id="ddl-due" type="date" required />
+            <button type="submit" class="btn btn-primary btn-sm">+ 添加</button>
+          </form>
+
+          <div id="ddl-list" class="record-list"></div>
+        </div>
+
+        <!-- 右：Idea Inbox 随手记 -->
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">💡 Idea Inbox 想法池</h2>
+              <p class="panel-subtitle">随时记下灵感关键词防忘，有空一键转入具体项目</p>
+            </div>
+            <span id="inbox-count-badge" class="badge badge-neutral">0 条未处理</span>
+          </div>
+
+          <form id="form-add-inbox" class="quick-form">
+            <select id="inbox-project" title="归属分类"></select>
+            <input id="inbox-text" type="text" placeholder="输入想法关键词，回车秒存..." required class="input-grow" />
+            <button type="submit" class="btn btn-primary btn-sm">记录</button>
+          </form>
+
+          <div id="inbox-list" class="record-list"></div>
+        </div>
+      </div>
+
+      <!-- 下半区：领域全景卡片 -->
+      <div class="domains-header">
+        <div>
+          <h2>🧭 领域全景与快速 Portal</h2>
+          <span class="muted-text">paused 状态自动静默一切未提交/未同步与 DDL 提醒（与文件夹物理位置无关）</span>
+        </div>
+        <label class="checkbox-label">
+          <input type="checkbox" id="chk-hide-paused-cards" />
+          隐藏已暂停项目卡片
+        </label>
+      </div>
+      <div id="domains-container" class="domains-container"></div>
+    </section>
+
+    <!-- 视图 2：学习资料展开器 -->
+    <section id="view-academic" class="view-section hidden">
+      <div class="panel">
+        <div class="panel-header wrap-gap">
+          <div>
+            <h2 class="panel-title">📚 学习资料目录展开</h2>
+            <p id="academic-root-label" class="panel-subtitle">正在读取本机目录...</p>
+          </div>
+          <div class="row-actions">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chk-academic-hidden" />
+              显示临时目录 (tmp / __pycache__)
+            </label>
+            <button id="btn-open-academic-root" class="btn btn-ghost btn-sm">📂 打开根目录</button>
+            <button id="btn-refresh-academic" class="btn btn-ghost btn-sm">↻ 刷新</button>
+          </div>
+        </div>
+        <div id="semester-bar" class="pill-bar"></div>
+        <div id="courses-grid" class="courses-grid"></div>
+      </div>
+    </section>
+
+    <!-- 视图 3：同步中心 -->
+    <section id="view-sync" class="view-section hidden">
+      <div class="panel">
+        <div class="panel-header wrap-gap">
+          <div>
+            <h2 class="panel-title">🔄 两地 Git 同步中心</h2>
+            <p id="sync-subtitle" class="panel-subtitle">管理活跃项目代码仓（个人工作台数据已与 Git 解耦，由本机或 Google Drive 目录自动同步）</p>
+          </div>
+          <div class="row-actions">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chk-sync-dirty-only" />
+              出门巡检模式（仅看待处理）
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="chk-sync-show-paused" />
+              查看已暂停仓
+            </label>
+            <button id="btn-pull-all" class="btn btn-primary btn-sm">🚀 开机一键安全拉取 (仅 Active)</button>
+            <button id="btn-refresh-git" class="btn btn-ghost btn-sm">↻ 强制重扫状态</button>
+          </div>
+        </div>
+        <div id="sync-repos-list" class="sync-repos-list"></div>
+      </div>
+    </section>
+
+    <!-- 视图 4：交接时间线 & 系统诊断 -->
+    <section id="view-timeline" class="view-section hidden">
+      <div class="focus-grid">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">📜 跨设备交接时间线</h2>
+              <p class="panel-subtitle">按时间倒序汇总各项目的最新会话交接记录</p>
+            </div>
+            <button id="btn-refresh-timeline" class="btn btn-ghost btn-sm">↻ 刷新</button>
+          </div>
+          <div id="timeline-list" class="timeline-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">🩺 系统自检与脱敏告警日志</h2>
+              <p class="panel-subtitle">实时运行 doctor 检查项与最近 20 条 warn/error</p>
+            </div>
+            <button id="btn-refresh-health" class="btn btn-ghost btn-sm">↻ 重新自检</button>
+          </div>
+          <div id="health-checks" class="health-list"></div>
+          <h3 class="sub-heading">最近日志告警（已脱敏）</h3>
+          <div id="health-alerts" class="alerts-log-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 通用弹窗层 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modal-title">详情</h3>
+        <button id="modal-close" class="btn-icon" aria-label="关闭">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

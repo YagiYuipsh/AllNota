@@ -1,0 +1,129 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const SENSITIVE_BASENAME_PATTERNS = [
+  /^\.env(\..+)?$/i,
+  /^machine\.local\.json$/i,
+  /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
+  /\.(pem|key|pfx|p12)$/i,
+];
+
+const BLOCKED_PATH_SEGMENTS = new Set(['.git', 'logs']);
+
+export function generateSessionToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+export function isAllowedHost(hostHeader, port) {
+  if (typeof hostHeader !== 'string' || !hostHeader.trim()) return false;
+  const h = hostHeader.trim().toLowerCase();
+  return h === `127.0.0.1:${port}` || h === `localhost:${port}` || h === `[::1]:${port}`;
+}
+
+export function isAllowedOrigin(originHeader, port) {
+  if (typeof originHeader !== 'string' || !originHeader.trim()) return false;
+  const o = originHeader.trim().toLowerCase();
+  return o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}` || o === `http://[::1]:${port}`;
+}
+
+export function verifyTokenConstantTime(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
+  const bufA = Buffer.from(provided, 'utf8');
+  const bufB = Buffer.from(expected, 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * 校验本地 HTTP 请求：
+ * 1. 所有请求必须通过 Host 白名单（防 DNS Rebinding）
+ * 2. 所有写/唤起操作必须校验同源 Origin + X-AllNota-Token（防跨站请求 CSRF）
+ */
+export function verifyHttpRequest(req, { port, sessionToken, logger }) {
+  const host = req.headers?.host || '';
+  if (!isAllowedHost(host, port)) {
+    logger?.warn('security_host_rejected', { host, method: req.method, url: req.url });
+    return { ok: false, status: 403, error: '非法 Host 请求头，已拒绝访问' };
+  }
+
+  const method = (req.method || 'GET').toUpperCase();
+  if (MUTATING_METHODS.has(method)) {
+    const origin = req.headers?.origin || '';
+    if (!isAllowedOrigin(origin, port)) {
+      logger?.warn('security_origin_rejected', { origin, method, url: req.url });
+      return { ok: false, status: 403, error: '非法 Origin 来源，已拒绝跨站写操作' };
+    }
+
+    const token = req.headers?.['x-allnota-token'] || '';
+    if (!verifyTokenConstantTime(String(token), sessionToken)) {
+      logger?.warn('security_token_rejected', { method, url: req.url });
+      return { ok: false, status: 403, error: '会话 Token 无效或已过期，请刷新页面后重试' };
+    }
+  }
+
+  return { ok: true };
+}
+
+function isWithinRoot(resolvedPath, rootPath) {
+  const isWin = process.platform === 'win32';
+  const normTarget = isWin ? path.resolve(resolvedPath).toLowerCase() : path.resolve(resolvedPath);
+  const normRoot = isWin ? path.resolve(rootPath).toLowerCase() : path.resolve(rootPath);
+  if (normTarget === normRoot) return true;
+  const prefix = normRoot.endsWith(path.sep) ? normRoot : `${normRoot}${path.sep}`;
+  return normTarget.startsWith(prefix);
+}
+
+/**
+ * 严格校验目标路径是否位于允许的根目录下（工作区根目录、本机 academicRoot 或工作台数据目录 dataDir），
+ * 并拦截 .git / .env / 私钥 / machine.local.json / logs 等敏感路径。
+ */
+export function resolveAndValidateAllowedPath(targetPath, { workspaceRoot, academicRoot, dataDir, logger } = {}) {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) {
+    const err = new Error('路径参数不能为空');
+    err.code = 'INVALID_PATH';
+    throw err;
+  }
+
+  if (targetPath.includes('\0')) {
+    const err = new Error('路径包含非法空字节');
+    err.code = 'PATH_FORBIDDEN';
+    throw err;
+  }
+
+  const resolved = path.resolve(targetPath);
+  const allowedRoots = [];
+  if (workspaceRoot) allowedRoots.push(path.resolve(workspaceRoot));
+  if (academicRoot && academicRoot.trim()) allowedRoots.push(path.resolve(academicRoot));
+  if (dataDir && dataDir.trim()) allowedRoots.push(path.resolve(dataDir));
+
+  const matchedRoot = allowedRoots.find((root) => isWithinRoot(resolved, root));
+  if (!matchedRoot) {
+    logger?.warn('security_path_outside_roots', { targetPath: resolved });
+    const err = new Error('目标路径超出工作区、学习资料或数据目录允许范围');
+    err.code = 'PATH_FORBIDDEN';
+    throw err;
+  }
+
+  const relativeToRoot = path.relative(matchedRoot, resolved);
+  const segments = relativeToRoot.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segments) {
+    if (BLOCKED_PATH_SEGMENTS.has(seg.toLowerCase())) {
+      logger?.warn('security_path_blocked_segment', { segment: seg });
+      const err = new Error(`禁止访问受保护目录: ${seg}`);
+      err.code = 'PATH_FORBIDDEN';
+      throw err;
+    }
+  }
+
+  const base = path.basename(resolved);
+  if (SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(base))) {
+    logger?.warn('security_path_blocked_file', { basename: base });
+    const err = new Error(`禁止访问敏感文件: ${base}`);
+    err.code = 'PATH_FORBIDDEN';
+    throw err;
+  }
+
+  return resolved;
+}
