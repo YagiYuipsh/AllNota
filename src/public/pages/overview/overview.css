@@ -1,58 +1,65 @@
-/* 总览看板专属样式（领域全景卡片与快速 Portal） */
+/* 总览看板专属样式（Linear 极客命令台风格） */
 .domains-header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
 
 .domains-header h2 {
-  font-size: 17px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .domain-block {
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
 .domain-title-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 9px;
 }
 
 .domain-title-bar h3 {
-  font-size: 14.5px;
-  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
 }
 
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
 }
 
 .project-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: 11px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 15px;
+  padding: 14px;
   box-shadow: var(--shadow-panel);
-  transition: border-color 0.15s, background-color 0.2s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .project-card:hover {
   border-color: var(--border-strong);
+  background: var(--bg-card);
 }
 
 .project-card.project-paused {
-  opacity: 0.6;
+  opacity: 0.56;
   border-style: dashed;
 }
 
@@ -68,8 +75,9 @@
 }
 
 .card-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .card-badges {
@@ -79,19 +87,19 @@
 }
 
 .handoff-summary {
-  color: var(--text-main);
-  margin-bottom: 5px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
 }
 
 .handoff-meta {
-  font-size: 11.5px;
-  color: var(--text-muted);
+  font-size: 11px;
+  color: var(--text-dim);
 }
 
 .card-portal {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 4px;
+  gap: 5px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }

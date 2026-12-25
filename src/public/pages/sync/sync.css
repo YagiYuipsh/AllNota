@@ -1,27 +1,32 @@
-/* 两地 Git 同步中心专属样式 */
+/* 两地 Git 同步中心专属样式（Linear 极客命令台风格） */
 .sync-repos-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .repo-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 16px;
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition: border-color 0.14s ease;
+}
+
+.repo-card:hover {
+  border-color: var(--border-strong);
 }
 
 .repo-card.repo-self {
-  border-color: var(--accent-border);
+  border-color: rgba(99, 102, 241, 0.34);
   background: var(--repo-self-bg);
 }
 
 .repo-card.repo-paused {
-  opacity: 0.6;
+  opacity: 0.56;
   border-style: dashed;
 }
 
@@ -33,7 +38,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -42,8 +47,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 10px;
-  font-family: Consolas, Monaco, monospace;
-  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, Monaco, monospace;
+  font-size: 11.5px;
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-all;

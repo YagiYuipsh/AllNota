@@ -1,22 +1,27 @@
-/* 交接时间线 & 系统诊断页专属样式 */
+/* 交接时间线 & 系统诊断页专属样式（Linear 极客命令台风格） */
 .timeline-list,
 .health-list,
 .alerts-log-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .timeline-item {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 12px;
+  padding: 11px 13px;
+  transition: border-color 0.14s ease;
+}
+
+.timeline-item:hover {
+  border-color: var(--border-strong);
 }
 
 .timeline-list-ul {
   margin-top: 6px;
   padding-left: 18px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }

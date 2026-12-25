@@ -21,7 +21,7 @@ export function applyTheme(theme, { persist = true } = {}) {
 
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', next === 'light' ? '#ffffff' : '#131a26');
+    meta.setAttribute('content', next === 'light' ? '#fafafa' : '#0b0c0e');
   }
 
   const toggleBtn = document.getElementById('btn-theme-toggle');
