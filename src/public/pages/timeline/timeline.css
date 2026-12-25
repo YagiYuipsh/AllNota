@@ -1,0 +1,22 @@
+/* 交接时间线 & 系统诊断页专属样式 */
+.timeline-list,
+.health-list,
+.alerts-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.timeline-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.timeline-list-ul {
+  margin-top: 6px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}

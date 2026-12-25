@@ -330,7 +330,7 @@ body {
   color: var(--badge-info-text);
 }
 
-/* 主布局 */
+/* 主布局与面板 */
 .main-container {
   max-width: 1440px;
   margin: 0 auto;
@@ -376,7 +376,7 @@ body {
   margin-top: 2px;
 }
 
-/* 表单与分段控件 */
+/* 表单与通用控件 */
 .segmented {
   display: inline-flex;
   background: var(--bg-control-track);
@@ -438,7 +438,34 @@ textarea:focus {
   width: 135px;
 }
 
-/* 列表条目 */
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.muted-text {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.sub-heading {
+  font-size: 13.5px;
+  margin: 16px 0 8px;
+  color: var(--text-muted);
+}
+
+/* 通用记录列表条目 */
 .record-list {
   display: flex;
   flex-direction: column;
@@ -504,93 +531,6 @@ textarea:focus {
   border-radius: var(--radius-sm);
 }
 
-/* 领域全景卡片 */
-.domains-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-  flex-wrap: wrap;
-}
-
-.domains-header h2 {
-  font-size: 17px;
-}
-
-.muted-text {
-  font-size: 12.5px;
-  color: var(--text-muted);
-}
-
-.domain-block {
-  margin-bottom: 22px;
-}
-
-.domain-title-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.domain-title-bar h3 {
-  font-size: 14.5px;
-  color: var(--text-secondary);
-}
-
-.cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 14px;
-}
-
-.project-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 12px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 15px;
-  box-shadow: var(--shadow-panel);
-  transition: border-color 0.15s, background-color 0.2s ease;
-}
-
-.project-card:hover {
-  border-color: var(--border-strong);
-}
-
-.project-card.project-paused,
-.repo-card.repo-paused {
-  opacity: 0.6;
-  border-style: dashed;
-}
-
-.project-card.project-paused:hover,
-.repo-card.repo-paused:hover {
-  opacity: 0.92;
-}
-
-.card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.card-title {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.card-badges {
-  display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
 .handoff-box {
   background: var(--bg-card);
   border: 1px solid var(--border);
@@ -599,214 +539,7 @@ textarea:focus {
   font-size: 12.5px;
 }
 
-.handoff-summary {
-  color: var(--text-main);
-  margin-bottom: 5px;
-}
-
-.handoff-meta {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.card-portal {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-/* 学习资料展开器 */
-.row-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.pill-bar {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-
-.sem-pill {
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  color: var(--text-muted);
-  padding: 6px 14px;
-  border-radius: 99px;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.sem-pill.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
-}
-
-.courses-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(410px, 1fr));
-  gap: 14px;
-}
-
-.course-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.module-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.mod-pill {
-  border: 1px solid var(--border-strong);
-  background: var(--bg-panel);
-  color: var(--text-main);
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.mod-pill:hover,
-.mod-pill.active {
-  border-color: var(--primary);
-  background: var(--primary-soft-bg);
-  color: var(--primary-soft-text);
-}
-
-.explorer-drawer {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 10px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.breadcrumb-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--text-muted);
-  padding-bottom: 7px;
-  margin-bottom: 7px;
-  border-bottom: 1px solid var(--border);
-}
-
-.file-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 7px;
-  border-radius: 4px;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.file-row:hover {
-  background: var(--bg-hover);
-}
-
-.file-size {
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-left: 8px;
-}
-
-/* 同步中心 */
-.sync-repos-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.repo-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.repo-card.repo-self {
-  border-color: var(--accent-border);
-  background: var(--repo-self-bg);
-}
-
-.repo-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.dirty-files-box {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
-  font-family: Consolas, Monaco, monospace;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-/* 时间线与自检 */
-.timeline-list,
-.health-list,
-.alerts-log-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.timeline-item {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-}
-
-.timeline-list-ul {
-  margin-top: 6px;
-  padding-left: 18px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.sub-heading {
-  font-size: 13.5px;
-  margin: 16px 0 8px;
-  color: var(--text-muted);
-}
-
-/* 告警条与 Toast */
+/* 告警条、Toast 与弹窗 */
 .alert-banner {
   padding: 9px 24px;
   font-size: 13px;
@@ -855,7 +588,6 @@ textarea:focus {
   box-shadow: var(--shadow-toast);
 }
 
-/* 弹窗 */
 .modal-backdrop {
   position: fixed;
   inset: 0;

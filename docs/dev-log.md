@@ -6,6 +6,19 @@
 
 ---
 
+## DEV-004 · 2026-12-25 · 前端零构建按页面目录模块化拆分（`pages/*` + `js/core` + `js/modals`）
+
+- **开发代号**：`DEV-004`
+- **关联分支**：`feat/DEV-004-frontend-modularization`
+- **需求背景**：原 `src/public/js/app.js`（1,259 行）与 `src/public/styles.css`（928 行）将 4 个页面、6 个弹窗及全局状态耦合在单文件中，不利于按页面独立维护。在不引入任何第三方打包依赖的前提下，基于浏览器原生 ES Modules 将各页面拆分到独立文件夹。
+- **核心改动**：
+  1. `src/public/pages/{overview,academic,sync,timeline}/`：四个主视图各自拥有独立文件夹，内聚各自的 HTML 模板挂载、专属样式表（`*.css`）与面板子模块（如 `ddl-panel.js`、`inbox-panel.js`、`domains-grid.js`、`course-meta-modal.js`）。
+  2. `src/public/js/core/{state,theme,ui,actions}.js` & `src/public/js/modals/*`：抽离轻量状态订阅总线、主题控制、通用弹窗/Toast（新增 `Escape` 快捷键关闭弹窗）以及跨视图共享弹窗（设置、交接、文档预览）。
+  3. `src/public/index.html`、`src/public/styles.css` & `src/public/js/app.js`：入口精简为顶栏外壳与 ~65 行路由调度器；根 `styles.css` 保留黑夜/白天主题变量与通用原子组件样式。
+  4. `tests/frontend.test.js`：新增前端样式表与原生 ES Module 依赖图递归完整性测试，自动校验所有相对 `import` 链路无 404。
+
+---
+
 ## DEV-003 · 2026-12-25 · 工作台数据 `data/` 与 Git 解耦，支持外部同步目录（Google Drive）
 
 - **开发代号**：`DEV-003`
