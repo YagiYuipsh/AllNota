@@ -36,11 +36,18 @@ import {
 } from './services/record-service.js';
 import {
   generateSessionToken,
+  isWithinRoot,
   resolveAndValidateAllowedPath,
+  resolveExistingRealPath,
   verifyHttpRequest,
 } from './services/security.js';
 import { getRecordDir, readRecordsInDir, stripInternalFields } from './services/store.js';
 import { formatBeijingISO } from './services/time.js';
+import {
+  assertNonEmptyString,
+  createValidationError,
+  parseStrictQueryInt,
+} from './services/validator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -155,7 +162,17 @@ function readProjectDocPreview(ctx, { projectId, docPath, allowPrivate = false }
     throw err;
   }
 
+  if (typeof docPath === 'string' && docPath.includes('\0')) {
+    const err = new Error('文档路径包含非法空字节');
+    err.code = 'PATH_FORBIDDEN';
+    err.status = 403;
+    throw err;
+  }
+
   const cleanDoc = typeof docPath === 'string' && docPath.trim() ? docPath.trim() : (project.docs?.[0] || 'README.md');
+  if (cleanDoc.length > 260) {
+    throw createValidationError('doc 路径参数过长');
+  }
   if (cleanDoc.includes('..')) {
     const err = new Error('禁止越界文档路径');
     err.code = 'PATH_FORBIDDEN';
@@ -169,10 +186,8 @@ function readProjectDocPreview(ctx, { projectId, docPath, allowPrivate = false }
     logger,
   });
 
-  // 确保文档严格位于该项目目录内部
-  const normProj = process.platform === 'win32' ? projectDir.toLowerCase() : projectDir;
-  const normDoc = process.platform === 'win32' ? resolvedDoc.toLowerCase() : resolvedDoc;
-  if (!normDoc.startsWith(`${normProj}${path.sep}`) && normDoc !== normProj) {
+  // 同时检查词法路径与物理真实路径严格位于当前项目目录内部（防软链接跨项目越界读取隐私项目文档）
+  if (!isWithinRoot(resolvedDoc, projectDir) || !isWithinRoot(resolveExistingRealPath(resolvedDoc), resolveExistingRealPath(projectDir))) {
     const err = new Error('文档路径超出当前项目目录');
     err.code = 'PATH_FORBIDDEN';
     err.status = 403;
@@ -191,6 +206,9 @@ function readProjectDocPreview(ctx, { projectId, docPath, allowPrivate = false }
     const bytesToRead = Math.min(stat.size, MAX_DOC_PREVIEW_BYTES);
     const buffer = Buffer.alloc(bytesToRead);
     fs.readSync(fd, buffer, 0, bytesToRead, 0);
+    if (buffer.includes(0)) {
+      throw createValidationError('不支持在线预览二进制文件，请在资源管理器中定位打开', 'UNSUPPORTED_BINARY_DOC');
+    }
     return {
       projectId: project.id,
       projectName: project.name,
@@ -327,7 +345,11 @@ export function createAppServer(options = {}) {
       if (method === 'GET' && pathname === '/api/handoffs') {
         const projectId = urlObj.searchParams.get('projectId') || '';
         const allowPrivate = urlObj.searchParams.get('allowPrivate') === 'true';
-        const historyLimit = Number.parseInt(urlObj.searchParams.get('historyLimit') || '10', 10);
+        const historyLimit = parseStrictQueryInt(
+          urlObj.searchParams.get('historyLimit'),
+          'historyLimit',
+          { defaultValue: 10, min: 0, max: 50 },
+        );
         const data = getHandoff(ctx, { projectId, allowPrivate, historyLimit }, { logger });
         sendJson(res, 200, data);
         return;
@@ -335,7 +357,11 @@ export function createAppServer(options = {}) {
 
       if (method === 'GET' && pathname === '/api/handoffs/timeline') {
         const includePrivate = urlObj.searchParams.get('includePrivate') === 'true';
-        const limit = Math.min(Number.parseInt(urlObj.searchParams.get('limit') || '40', 10) || 40, 100);
+        const limit = parseStrictQueryInt(
+          urlObj.searchParams.get('limit'),
+          'limit',
+          { defaultValue: 40, min: 1, max: 100 },
+        );
         const data = collectHandoffTimeline(ctx, { includePrivate, limit }, { logger });
         sendJson(res, 200, data);
         return;
@@ -353,7 +379,8 @@ export function createAppServer(options = {}) {
         const status = urlObj.searchParams.get('status') || 'todo';
         const projectId = urlObj.searchParams.get('projectId') || undefined;
         const course = urlObj.searchParams.get('course') || undefined;
-        const data = listDeadlines(ctx, { includePrivate, status, projectId, course }, { logger });
+        const domain = urlObj.searchParams.get('domain') || undefined;
+        const data = listDeadlines(ctx, { includePrivate, status, projectId, course, domain }, { logger });
         sendJson(res, 200, {
           ...data,
           suspectedDuplicates: findSuspectedDeadlineDuplicates(data.deadlines),
@@ -379,7 +406,8 @@ export function createAppServer(options = {}) {
         const includePrivate = urlObj.searchParams.get('includePrivate') === 'true';
         const status = urlObj.searchParams.get('status') || 'open';
         const projectId = urlObj.searchParams.get('projectId') || undefined;
-        const data = listInboxItems(ctx, { includePrivate, status, projectId }, { logger });
+        const domain = urlObj.searchParams.get('domain') || undefined;
+        const data = listInboxItems(ctx, { includePrivate, status, projectId, domain }, { logger });
         sendJson(res, 200, data);
         return;
       }
@@ -433,19 +461,24 @@ export function createAppServer(options = {}) {
 
       if (method === 'POST' && pathname === '/api/git/fetch') {
         const body = await readJsonBody(req);
-        const data = await fetchManagedRepo(ctx, body.repoId, { logger });
+        const repoId = assertNonEmptyString(body.repoId, 'repoId', 80);
+        const data = await fetchManagedRepo(ctx, repoId, { logger });
         sendJson(res, 200, data);
         return;
       }
 
       if (method === 'POST' && pathname === '/api/git/pull') {
         const body = await readJsonBody(req);
+        if (body.all !== undefined && typeof body.all !== 'boolean') {
+          throw createValidationError('all 必须是布尔值');
+        }
         if (body.all === true) {
           const data = await pullAllManagedReposFfOnly(ctx, { logger });
           sendJson(res, 200, data);
           return;
         }
-        const data = await pullManagedRepoFfOnly(ctx, body.repoId, { logger });
+        const repoId = assertNonEmptyString(body.repoId, 'repoId', 80);
+        const data = await pullManagedRepoFfOnly(ctx, repoId, { logger });
         sendJson(res, 200, data);
         return;
       }
@@ -469,6 +502,12 @@ export function createAppServer(options = {}) {
 
       if (method === 'POST' && pathname === '/api/open-explorer') {
         const body = await readJsonBody(req);
+        if (body.select !== undefined && typeof body.select !== 'boolean') {
+          throw createValidationError('select 必须是布尔值');
+        }
+        if (body.openDataDir !== undefined && typeof body.openDataDir !== 'boolean') {
+          throw createValidationError('openDataDir 必须是布尔值');
+        }
         const { config: localConfig } = loadLocalConfig(ctx, { logger });
         let targetPath = body.path;
         if (body.openDataDir === true) {
@@ -477,6 +516,12 @@ export function createAppServer(options = {}) {
           const workspace = loadWorkspaceConfig(ctx);
           const proj = assertValidProjectId(workspace, body.projectId);
           targetPath = resolveProjectPath(ctx, localConfig, proj);
+          if (!targetPath) {
+            throw createValidationError(`项目 "${proj.name}" 尚未配置本地目录`);
+          }
+        }
+        if (typeof targetPath !== 'string' || !targetPath.trim()) {
+          throw createValidationError('必须提供有效的 path、projectId 或 openDataDir: true');
         }
         const data = await openInExplorer(targetPath, {
           select: body.select === true,
