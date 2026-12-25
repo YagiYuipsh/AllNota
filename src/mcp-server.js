@@ -21,6 +21,7 @@ import {
   updateDeadline,
   updateInboxItem,
 } from './services/record-service.js';
+import { LIMITS, validateAgainstSchema } from './services/validator.js';
 
 const SERVER_INFO = {
   name: 'allnota',
@@ -110,21 +111,25 @@ export function buildToolDefinitions(ctx) {
           },
           summary: {
             type: 'string',
+            maxLength: LIMITS.HANDOFF_SUMMARY_MAX,
             description: '本次对话刚完成的核心成果（简明扼要）',
           },
           decisions: {
             type: 'array',
-            items: { type: 'string' },
+            maxItems: LIMITS.HANDOFF_LIST_MAX_ITEMS,
+            items: { type: 'string', maxLength: LIMITS.HANDOFF_ITEM_MAX_LEN },
             description: '本次拍板的关键决策或避坑点',
           },
           nextSteps: {
             type: 'array',
-            items: { type: 'string' },
+            maxItems: LIMITS.HANDOFF_LIST_MAX_ITEMS,
+            items: { type: 'string', maxLength: LIMITS.HANDOFF_ITEM_MAX_LEN },
             description: '下一次开工/换设备直接接手的 1~3 个具体下一步',
           },
           keyFiles: {
             type: 'array',
-            items: { type: 'string' },
+            maxItems: LIMITS.HANDOFF_LIST_MAX_ITEMS,
+            items: { type: 'string', maxLength: LIMITS.HANDOFF_ITEM_MAX_LEN },
             description: '核心涉及的相对文件路径',
           },
         },
@@ -165,15 +170,18 @@ export function buildToolDefinitions(ctx) {
           },
           id: {
             type: 'string',
+            maxLength: 120,
             description: '仅 update：要修改的想法记录 ID',
           },
           text: {
             type: 'string',
+            maxLength: LIMITS.INBOX_TEXT_MAX,
             description: 'add 必填 / update 可选：想法内容',
           },
           tags: {
             type: 'array',
-            items: { type: 'string' },
+            maxItems: LIMITS.INBOX_TAGS_MAX_ITEMS,
+            items: { type: 'string', maxLength: LIMITS.INBOX_TAG_MAX_LEN },
             description: '可选标签列表',
           },
           targetProjectId: {
@@ -210,6 +218,7 @@ export function buildToolDefinitions(ctx) {
           },
           course: {
             type: 'string',
+            maxLength: LIMITS.DEADLINE_COURSE_MAX,
             description: '课程代码（如 CS101）；当 projectId=study-courses 时 add 必填',
           },
           status: {
@@ -229,19 +238,27 @@ export function buildToolDefinitions(ctx) {
           },
           id: {
             type: 'string',
+            maxLength: 120,
             description: '仅 update：要修改的 DDL 记录 ID',
           },
           title: {
             type: 'string',
+            maxLength: LIMITS.DEADLINE_TITLE_MAX,
             description: 'add 必填 / update 可选：DDL 标题',
           },
           dueAt: {
             type: 'string',
+            maxLength: 64,
             description: 'add 必填 / update 可选：ISO 日期或时间（如 2026-12-28 或 2026-12-28T23:59:00+08:00）',
           },
           note: {
             type: 'string',
+            maxLength: LIMITS.DEADLINE_NOTE_MAX,
             description: '可选备注',
+          },
+          ackDuplicate: {
+            type: 'boolean',
+            description: '可选：标记确认非重复（豁免重名提醒横幅）',
           },
           force: {
             type: 'boolean',
@@ -262,14 +279,17 @@ export function buildToolDefinitions(ctx) {
         properties: {
           semester: {
             type: 'string',
+            maxLength: 80,
             description: '可选：学期名（如 2627Fall），不传默认选中最新学期',
           },
           course: {
             type: 'string',
+            maxLength: 120,
             description: '可选：课程目录名（如 CS101），传入后读取该课程或子模块文件列表',
           },
           subPath: {
             type: 'string',
+            maxLength: 260,
             description: '可选：课程下的子目录路径（如 Lec 或 pa）',
           },
           showHidden: {
@@ -328,7 +348,16 @@ export function buildToolDefinitions(ctx) {
 }
 
 async function executeTool(ctx, name, args, logger) {
-  const input = args && typeof args === 'object' ? args : {};
+  if (typeof name !== 'string' || !name.trim()) {
+    throw Object.assign(new Error('工具名称不能为空'), { code: 'INVALID_INPUT' });
+  }
+  const toolDef = buildToolDefinitions(ctx).find((t) => t.name === name);
+  if (!toolDef) {
+    throw Object.assign(new Error(`未知工具: ${name}`), { code: 'UNKNOWN_TOOL' });
+  }
+
+  const input = validateAgainstSchema(args, toolDef.inputSchema, { toolName: name });
+
   switch (name) {
     case 'allnota_overview':
       return getOverview(ctx, input, { logger });
@@ -372,7 +401,7 @@ async function executeTool(ctx, name, args, logger) {
 
 export function createMcpHandler(ctx, { logger } = {}) {
   return async function handleMessage(msg) {
-    if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0') {
       return {
         jsonrpc: '2.0',
         id: msg?.id ?? null,
@@ -416,7 +445,7 @@ export function createMcpHandler(ctx, { logger } = {}) {
     if (method === 'tools/call') {
       refreshRuntimeDataContext(ctx, { logger });
       const toolName = params?.name;
-      const toolArgs = params?.arguments || {};
+      const toolArgs = params?.arguments ?? {};
       const startMs = Date.now();
 
       try {
@@ -506,6 +535,18 @@ function startStdioServer() {
   rl.on('line', (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
+
+    const lineBytes = Buffer.byteLength(trimmed, 'utf8');
+    if (lineBytes > LIMITS.MCP_MAX_LINE_BYTES) {
+      logger.warn('mcp_payload_too_large', { lineBytes });
+      process.stdout.write(`${JSON.stringify({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Request payload exceeds 256KB limit' },
+      })}\n`);
+      return;
+    }
+
     let parsed;
     try {
       parsed = JSON.parse(trimmed);

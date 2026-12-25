@@ -6,6 +6,7 @@ import {
   UNSORTED_BUCKET,
 } from './config.js';
 import { getAllNotaDataGitStatus, getRepoHeadShort } from './git-meta.js';
+import { compareDueAtAsc } from './record-service.js';
 import {
   atomicWriteJson,
   generateRecordId,
@@ -15,15 +16,16 @@ import {
   stripInternalFields,
 } from './store.js';
 import { formatBeijingISO } from './time.js';
+import {
+  assertBoundedInteger,
+  assertEnum,
+  assertNonEmptyString,
+  assertPlainObject,
+  assertStringArray,
+  LIMITS,
+} from './validator.js';
 
 const HANDOFF_IDEMPOTENCY_WINDOW_MS = 60 * 1000;
-
-function normalizeStringList(items) {
-  if (!Array.isArray(items)) return [];
-  return items
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter(Boolean);
-}
 
 function sortNewestFirst(records) {
   return [...records].sort((a, b) => {
@@ -46,20 +48,24 @@ function makeHeadline(summary, maxLen = 40) {
 }
 
 export function saveHandoff(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '保存交接参数');
   const workspace = loadWorkspaceConfig(ctx);
   const project = assertValidProjectId(workspace, params.projectId);
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
 
-  const summary = typeof params.summary === 'string' ? params.summary.trim() : '';
-  if (!summary) {
-    const err = new Error('summary 不能为空');
-    err.code = 'INVALID_INPUT';
-    throw err;
-  }
-
-  const decisions = normalizeStringList(params.decisions);
-  const nextSteps = normalizeStringList(params.nextSteps);
-  const keyFiles = normalizeStringList(params.keyFiles);
+  const summary = assertNonEmptyString(params.summary, 'summary', LIMITS.HANDOFF_SUMMARY_MAX);
+  const decisions = assertStringArray(params.decisions, 'decisions', {
+    maxItems: LIMITS.HANDOFF_LIST_MAX_ITEMS,
+    maxItemLen: LIMITS.HANDOFF_ITEM_MAX_LEN,
+  }) ?? [];
+  const nextSteps = assertStringArray(params.nextSteps, 'nextSteps', {
+    maxItems: LIMITS.HANDOFF_LIST_MAX_ITEMS,
+    maxItemLen: LIMITS.HANDOFF_ITEM_MAX_LEN,
+  }) ?? [];
+  const keyFiles = assertStringArray(params.keyFiles, 'keyFiles', {
+    maxItems: LIMITS.HANDOFF_LIST_MAX_ITEMS,
+    maxItemLen: LIMITS.HANDOFF_ITEM_MAX_LEN,
+  }) ?? [];
   const now = params.now instanceof Date ? params.now : new Date();
 
   const dir = getRecordDir(ctx, project.id, 'handoffs');
@@ -119,12 +125,18 @@ export function saveHandoff(ctx, params, { logger } = {}) {
 }
 
 export function getHandoff(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '读取交接参数');
   const workspace = loadWorkspaceConfig(ctx);
   const project = assertValidProjectId(workspace, params.projectId);
   const allowPrivate = params.allowPrivate === true;
-  const historyLimit = Number.isInteger(params.historyLimit) && params.historyLimit > 0
-    ? Math.min(params.historyLimit, 20)
-    : 0;
+
+  let historyLimit = 0;
+  if (params.historyLimit !== undefined) {
+    historyLimit = Math.min(
+      assertBoundedInteger(params.historyLimit, 'historyLimit', { min: 0, max: 50 }),
+      20,
+    );
+  }
 
   if (project.isPrivate && !allowPrivate) {
     logger?.info('handoff_private_blocked', { projectId: project.id });
@@ -166,12 +178,17 @@ export function getHandoff(ctx, params, { logger } = {}) {
 }
 
 export function getOverview(ctx, params = {}, { logger } = {}) {
+  assertPlainObject(params, '总览参数');
   const workspace = loadWorkspaceConfig(ctx);
   const includePrivate = params.includePrivate === true;
   const includePaused = params.includePaused === true;
   const domainFilter = typeof params.domain === 'string' && params.domain.trim()
     ? params.domain.trim()
     : null;
+
+  if (domainFilter) {
+    assertEnum(domainFilter, 'domain', workspace.domains.map((d) => d.id));
+  }
 
   const corruptedFiles = [];
   const projectSummaries = [];
@@ -204,7 +221,6 @@ export function getOverview(ctx, params = {}, { logger } = {}) {
     const redacted = Boolean(project.isPrivate) && !includePrivate;
 
     if (redacted) {
-      // 隐私隔离：不返回短标题、摘要或具体 DDL 标题，只返回计数与更新时间
       projectSummaries.push({
         id: project.id,
         name: project.name,
@@ -232,7 +248,6 @@ export function getOverview(ctx, params = {}, { logger } = {}) {
         openInbox: openInbox.length,
       });
 
-      // 已暂停项目的未完成 DDL 不进入全局临近提醒列表
       if (!isPaused) {
         for (const dl of openDeadlines) {
           upcomingDeadlines.push({
@@ -247,12 +262,11 @@ export function getOverview(ctx, params = {}, { logger } = {}) {
     }
   }
 
-  // 统计 _unsorted 随手记
   const unsortedRes = readRecordsInDir(getRecordDir(ctx, UNSORTED_BUCKET, 'inbox'), { logger, baseDir: ctx.dataDir });
   corruptedFiles.push(...unsortedRes.corruptedFiles);
   const unsortedOpenCount = unsortedRes.records.filter((i) => (i.status || 'open') === 'open').length;
 
-  upcomingDeadlines.sort((a, b) => String(a.dueAt || '').localeCompare(String(b.dueAt || '')));
+  upcomingDeadlines.sort((a, b) => compareDueAtAsc(a.dueAt, b.dueAt));
 
   const allnotaDataStatus = getAllNotaDataGitStatus(ctx);
 

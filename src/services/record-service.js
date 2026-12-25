@@ -15,6 +15,21 @@ import {
   stripInternalFields,
 } from './store.js';
 import { formatBeijingISO } from './time.js';
+import {
+  assertEnum,
+  assertNonEmptyString,
+  assertOptionalString,
+  assertPlainObject,
+  assertStringArray,
+  createValidationError,
+  LIMITS,
+  parseStrictDueAt,
+} from './validator.js';
+
+const DEADLINE_STATUS_VALUES = ['todo', 'done', 'cancelled'];
+const DEADLINE_LIST_STATUS_VALUES = ['todo', 'done', 'cancelled', 'all'];
+const INBOX_STATUS_VALUES = ['open', 'promoted', 'archived'];
+const INBOX_LIST_STATUS_VALUES = ['open', 'promoted', 'archived', 'all'];
 
 /**
  * 标题规范化：NFKC + 小写 + 去除空格与常见中英文标点。
@@ -33,14 +48,33 @@ export function normalizeCourse(raw) {
   return raw.normalize('NFKC').trim().toUpperCase().replace(/\s+/g, '');
 }
 
+function validateCourseField(rawCourse) {
+  if (rawCourse === undefined || rawCourse === null) return '';
+  if (typeof rawCourse !== 'string') {
+    throw createValidationError('course 必须是字符串');
+  }
+  if (/[\\/\x00-\x1f]/.test(rawCourse)) {
+    throw createValidationError('course 包含非法控制字符或路径分隔符');
+  }
+  const normalized = normalizeCourse(rawCourse);
+  if (normalized.length > LIMITS.DEADLINE_COURSE_MAX) {
+    throw createValidationError(`course 长度超出限制（最多 ${LIMITS.DEADLINE_COURSE_MAX} 字符）`);
+  }
+  return normalized;
+}
+
 export function extractDateKey(dueAt) {
-  if (typeof dueAt !== 'string') return null;
-  const trimmed = dueAt.trim();
-  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (!match) return null;
-  const parsed = Date.parse(trimmed);
-  if (Number.isNaN(parsed)) return null;
-  return match[1];
+  const parsed = parseStrictDueAt(dueAt);
+  return parsed ? parsed.dateKey : null;
+}
+
+export function compareDueAtAsc(dueA, dueB) {
+  const pA = parseStrictDueAt(dueA);
+  const pB = parseStrictDueAt(dueB);
+  if (pA && pB && pA.sortMs !== pB.sortMs) {
+    return pA.sortMs - pB.sortMs;
+  }
+  return String(dueA || '').localeCompare(String(dueB || ''));
 }
 
 function titlesContainEachOther(normA, normB) {
@@ -122,29 +156,29 @@ export function detectDeadlineDuplicate(existingOpenDeadlines, { course, title, 
 }
 
 export function addDeadline(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '新增 DDL 参数');
   const workspace = loadWorkspaceConfig(ctx);
   const project = assertValidProjectId(workspace, params.projectId);
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
 
-  const title = typeof params.title === 'string' ? params.title.trim() : '';
-  if (!title) {
-    const err = new Error('DDL title 不能为空');
-    err.code = 'INVALID_INPUT';
-    throw err;
+  const title = assertNonEmptyString(params.title, 'title', LIMITS.DEADLINE_TITLE_MAX);
+  const parsedDue = parseStrictDueAt(params.dueAt);
+  if (!parsedDue) {
+    throw createValidationError('dueAt 必须是真实有效的公历 ISO 日期格式（如 2026-12-28 或 2026-12-28T23:59:00+08:00）');
   }
+  const dueAt = parsedDue.normalized;
 
-  const dueAt = typeof params.dueAt === 'string' ? params.dueAt.trim() : '';
-  if (!extractDateKey(dueAt)) {
-    const err = new Error('dueAt 必须是有效的 ISO 日期格式（如 2026-12-28 或 2026-12-28T23:59:00+08:00）');
-    err.code = 'INVALID_INPUT';
-    throw err;
-  }
-
-  const course = normalizeCourse(params.course);
+  const course = validateCourseField(params.course);
   if (project.requiresCourseForDeadline && !course) {
-    const err = new Error(`项目 "${project.id}" 下的 DDL 必须填写 course 字段（例如 CS101）`);
-    err.code = 'COURSE_REQUIRED';
-    throw err;
+    throw createValidationError(`项目 "${project.id}" 下的 DDL 必须填写 course 字段（例如 CS101）`, 'COURSE_REQUIRED');
+  }
+
+  const note = assertOptionalString(params.note, 'note', LIMITS.DEADLINE_NOTE_MAX) ?? '';
+  if (params.force !== undefined && typeof params.force !== 'boolean') {
+    throw createValidationError('force 必须是布尔值');
+  }
+  if (params.ackDuplicate !== undefined && typeof params.ackDuplicate !== 'boolean') {
+    throw createValidationError('ackDuplicate 必须是布尔值');
   }
 
   const dir = getRecordDir(ctx, project.id, 'deadlines');
@@ -184,7 +218,7 @@ export function addDeadline(ctx, params, { logger } = {}) {
     title,
     dueAt,
     status: 'todo',
-    note: typeof params.note === 'string' ? params.note.trim() : '',
+    note,
     ackDuplicate: params.ackDuplicate === true || params.force === true,
     createdAt: formatBeijingISO(now),
     updatedAt: formatBeijingISO(now),
@@ -209,62 +243,72 @@ export function addDeadline(ctx, params, { logger } = {}) {
 }
 
 export function updateDeadline(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '更新 DDL 参数');
   const workspace = loadWorkspaceConfig(ctx);
   const project = assertValidProjectId(workspace, params.projectId);
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
 
-  if (!params.id || typeof params.id !== 'string') {
-    const err = new Error('更新 DDL 需要提供 id');
-    err.code = 'INVALID_INPUT';
-    throw err;
-  }
+  const id = assertNonEmptyString(params.id, 'id', 120);
 
-  const filePath = getRecordFilePath(ctx, project.id, 'deadlines', params.id);
+  const filePath = getRecordFilePath(ctx, project.id, 'deadlines', id);
   const dir = path.dirname(filePath);
   const { records, corruptedFiles } = readRecordsInDir(dir, { logger, baseDir: ctx.dataDir });
-  const existing = records.find((r) => r.id === params.id);
+  const existing = records.find((r) => r.id === id);
 
   if (!existing) {
-    const err = new Error(`在项目 "${project.id}" 下未找到 DDL: ${params.id}`);
+    const err = new Error(`在项目 "${project.id}" 下未找到 DDL: ${id}`);
     err.code = 'NOT_FOUND';
     throw err;
   }
 
   const updated = stripInternalFields(existing);
-  if (typeof params.title === 'string' && params.title.trim()) {
-    updated.title = params.title.trim();
+  if (params.title !== undefined) {
+    updated.title = assertNonEmptyString(params.title, 'title', LIMITS.DEADLINE_TITLE_MAX);
   }
-  if (typeof params.dueAt === 'string' && params.dueAt.trim()) {
-    if (!extractDateKey(params.dueAt)) {
-      const err = new Error('dueAt 必须是有效的 ISO 日期格式');
-      err.code = 'INVALID_INPUT';
-      throw err;
+  if (params.dueAt !== undefined) {
+    const parsedDue = parseStrictDueAt(params.dueAt);
+    if (!parsedDue) {
+      throw createValidationError('dueAt 必须是真实有效的公历 ISO 日期格式');
     }
-    updated.dueAt = params.dueAt.trim();
+    updated.dueAt = parsedDue.normalized;
   }
-  if (typeof params.course === 'string') {
-    const nextCourse = normalizeCourse(params.course);
+  if (params.course !== undefined) {
+    const nextCourse = validateCourseField(params.course);
     if (project.requiresCourseForDeadline && !nextCourse) {
-      const err = new Error(`项目 "${project.id}" 下的 DDL 必须保留 course 字段`);
-      err.code = 'COURSE_REQUIRED';
-      throw err;
+      throw createValidationError(`项目 "${project.id}" 下的 DDL 必须保留 course 字段`, 'COURSE_REQUIRED');
     }
     updated.course = nextCourse || null;
   }
-  if (typeof params.status === 'string') {
-    if (!['todo', 'done', 'cancelled'].includes(params.status)) {
-      const err = new Error('status 仅支持 todo / done / cancelled');
-      err.code = 'INVALID_INPUT';
-      throw err;
-    }
+  if (params.status !== undefined) {
+    assertEnum(params.status, 'status', DEADLINE_STATUS_VALUES);
     updated.status = params.status;
   }
-  if (typeof params.note === 'string') {
-    updated.note = params.note.trim();
+  if (params.note !== undefined) {
+    updated.note = assertOptionalString(params.note, 'note', LIMITS.DEADLINE_NOTE_MAX) ?? '';
   }
-  if (typeof params.ackDuplicate === 'boolean') {
+  if (params.ackDuplicate !== undefined) {
+    if (typeof params.ackDuplicate !== 'boolean') {
+      throw createValidationError('ackDuplicate 必须是布尔值');
+    }
     updated.ackDuplicate = params.ackDuplicate;
   }
+
+  // 更新不变量检查：禁止将待办 DDL 改名或改期为与同范围另一条待办 DDL 同名同日
+  if ((updated.status || 'todo') === 'todo') {
+    const peerOpen = records.filter((r) => r.id !== id && (r.status || 'todo') === 'todo');
+    const dupCheck = detectDeadlineDuplicate(peerOpen, {
+      course: updated.course,
+      title: updated.title,
+      dueAt: updated.dueAt,
+    });
+    if (dupCheck.decision === 'reject') {
+      throw createValidationError(
+        '更新后与同范围另一条未完成 DDL 同名且同截止日期冲突',
+        'DUPLICATE_DEADLINE',
+      );
+    }
+  }
+
   updated.updatedAt = formatBeijingISO();
   updated.updatedByMachine = localConfig.machineName;
 
@@ -275,11 +319,19 @@ export function updateDeadline(ctx, params, { logger } = {}) {
 }
 
 export function listDeadlines(ctx, params = {}, { logger } = {}) {
+  assertPlainObject(params, '查询 DDL 参数');
   const workspace = loadWorkspaceConfig(ctx);
   const includePrivate = params.includePrivate === true;
   const includePaused = params.includePaused === true;
   const statusFilter = params.status || 'todo';
-  const courseFilter = normalizeCourse(params.course);
+  assertEnum(statusFilter, 'status', DEADLINE_LIST_STATUS_VALUES);
+
+  const domainIds = workspace.domains.map((d) => d.id);
+  if (params.domain !== undefined && params.domain !== '') {
+    assertEnum(params.domain, 'domain', domainIds);
+  }
+
+  const courseFilter = validateCourseField(params.course);
 
   let projects = workspace.projects;
   if (params.projectId) {
@@ -320,7 +372,7 @@ export function listDeadlines(ctx, params = {}, { logger } = {}) {
     }
   }
 
-  deadlines.sort((a, b) => String(a.dueAt || '').localeCompare(String(b.dueAt || '')));
+  deadlines.sort((a, b) => compareDueAtAsc(a.dueAt, b.dueAt));
   return { blocked: false, deadlines, corruptedFiles };
 }
 
@@ -365,17 +417,17 @@ export function findSuspectedDeadlineDuplicates(deadlines) {
 }
 
 export function addInboxItem(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '新增 Inbox 参数');
   const workspace = loadWorkspaceConfig(ctx);
   const bucketId = params.projectId || UNSORTED_BUCKET;
   const project = assertValidProjectId(workspace, bucketId, { allowUnsorted: true });
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
 
-  const text = typeof params.text === 'string' ? params.text.trim() : '';
-  if (!text) {
-    const err = new Error('想法内容 text 不能为空');
-    err.code = 'INVALID_INPUT';
-    throw err;
-  }
+  const text = assertNonEmptyString(params.text, 'text', LIMITS.INBOX_TEXT_MAX);
+  const tags = assertStringArray(params.tags, 'tags', {
+    maxItems: LIMITS.INBOX_TAGS_MAX_ITEMS,
+    maxItemLen: LIMITS.INBOX_TAG_MAX_LEN,
+  }) ?? [];
 
   const dir = getRecordDir(ctx, project.id, 'inbox');
   const { records, corruptedFiles } = readRecordsInDir(dir, { logger, baseDir: ctx.dataDir });
@@ -396,9 +448,6 @@ export function addInboxItem(ctx, params, { logger } = {}) {
 
   const now = params.now instanceof Date ? params.now : new Date();
   const recordId = generateRecordId(localConfig.machineName, now);
-  const tags = Array.isArray(params.tags)
-    ? params.tags.map((t) => (typeof t === 'string' ? t.trim() : '')).filter(Boolean)
-    : [];
 
   const record = {
     id: recordId,
@@ -419,39 +468,35 @@ export function addInboxItem(ctx, params, { logger } = {}) {
 }
 
 export function updateInboxItem(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '更新 Inbox 参数');
   const workspace = loadWorkspaceConfig(ctx);
   const bucketId = params.projectId || UNSORTED_BUCKET;
   const sourceProject = assertValidProjectId(workspace, bucketId, { allowUnsorted: true });
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
 
-  if (!params.id || typeof params.id !== 'string') {
-    const err = new Error('更新想法需要提供 id');
-    err.code = 'INVALID_INPUT';
-    throw err;
-  }
+  const id = assertNonEmptyString(params.id, 'id', 120);
 
-  const srcPath = getRecordFilePath(ctx, sourceProject.id, 'inbox', params.id);
+  const srcPath = getRecordFilePath(ctx, sourceProject.id, 'inbox', id);
   const { records, corruptedFiles } = readRecordsInDir(path.dirname(srcPath), { logger, baseDir: ctx.dataDir });
-  const existing = records.find((r) => r.id === params.id);
+  const existing = records.find((r) => r.id === id);
   if (!existing) {
-    const err = new Error(`在 "${sourceProject.id}" 下未找到想法: ${params.id}`);
+    const err = new Error(`在 "${sourceProject.id}" 下未找到想法: ${id}`);
     err.code = 'NOT_FOUND';
     throw err;
   }
 
   const updated = stripInternalFields(existing);
-  if (typeof params.text === 'string' && params.text.trim()) {
-    updated.text = params.text.trim();
+  if (params.text !== undefined) {
+    updated.text = assertNonEmptyString(params.text, 'text', LIMITS.INBOX_TEXT_MAX);
   }
-  if (Array.isArray(params.tags)) {
-    updated.tags = params.tags.map((t) => (typeof t === 'string' ? t.trim() : '')).filter(Boolean);
+  if (params.tags !== undefined) {
+    updated.tags = assertStringArray(params.tags, 'tags', {
+      maxItems: LIMITS.INBOX_TAGS_MAX_ITEMS,
+      maxItemLen: LIMITS.INBOX_TAG_MAX_LEN,
+    });
   }
-  if (typeof params.status === 'string') {
-    if (!['open', 'promoted', 'archived'].includes(params.status)) {
-      const err = new Error('status 仅支持 open / promoted / archived');
-      err.code = 'INVALID_INPUT';
-      throw err;
-    }
+  if (params.status !== undefined) {
+    assertEnum(params.status, 'status', INBOX_STATUS_VALUES);
     updated.status = params.status;
   }
   updated.updatedAt = formatBeijingISO();
@@ -459,11 +504,32 @@ export function updateInboxItem(ctx, params, { logger } = {}) {
 
   if (params.targetProjectId && params.targetProjectId !== sourceProject.id) {
     const targetProject = assertValidProjectId(workspace, params.targetProjectId, { allowUnsorted: true });
+    if ((updated.status || 'open') === 'open') {
+      const targetDir = getRecordDir(ctx, targetProject.id, 'inbox');
+      const targetRes = readRecordsInDir(targetDir, { logger, baseDir: ctx.dataDir });
+      const normUpdated = normalizeTitle(updated.text);
+      const targetDup = targetRes.records.find(
+        (r) => r.id !== id && (r.status || 'open') === 'open' && normalizeTitle(r.text) === normUpdated,
+      );
+      if (targetDup) {
+        throw createValidationError('目标项目下已存在相同内容的未处理想法', 'DUPLICATE_INBOX');
+      }
+    }
     updated.projectId = targetProject.id;
     const destPath = getRecordFilePath(ctx, targetProject.id, 'inbox', updated.id);
     moveRecordJson(srcPath, destPath, updated, { logger });
     logger?.info('inbox_moved', { from: sourceProject.id, to: targetProject.id, recordId: updated.id });
     return { status: 'moved', item: updated, corruptedFiles };
+  }
+
+  if ((updated.status || 'open') === 'open' && params.text !== undefined) {
+    const normUpdated = normalizeTitle(updated.text);
+    const peerDup = records.find(
+      (r) => r.id !== id && (r.status || 'open') === 'open' && normalizeTitle(r.text) === normUpdated,
+    );
+    if (peerDup) {
+      throw createValidationError('当前分类下已存在相同内容的未处理想法', 'DUPLICATE_INBOX');
+    }
   }
 
   atomicWriteJson(srcPath, updated, { logger });
@@ -472,9 +538,16 @@ export function updateInboxItem(ctx, params, { logger } = {}) {
 }
 
 export function listInboxItems(ctx, params = {}, { logger } = {}) {
+  assertPlainObject(params, '查询 Inbox 参数');
   const workspace = loadWorkspaceConfig(ctx);
   const includePrivate = params.includePrivate === true;
   const statusFilter = params.status || 'open';
+  assertEnum(statusFilter, 'status', INBOX_LIST_STATUS_VALUES);
+
+  const domainIds = workspace.domains.map((d) => d.id);
+  if (params.domain !== undefined && params.domain !== '') {
+    assertEnum(params.domain, 'domain', domainIds);
+  }
 
   const buckets = [];
   if (params.projectId) {

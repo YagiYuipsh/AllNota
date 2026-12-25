@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -66,7 +67,7 @@ export function verifyHttpRequest(req, { port, sessionToken, logger }) {
   return { ok: true };
 }
 
-function isWithinRoot(resolvedPath, rootPath) {
+export function isWithinRoot(resolvedPath, rootPath) {
   const isWin = process.platform === 'win32';
   const normTarget = isWin ? path.resolve(resolvedPath).toLowerCase() : path.resolve(resolvedPath);
   const normRoot = isWin ? path.resolve(rootPath).toLowerCase() : path.resolve(rootPath);
@@ -76,8 +77,47 @@ function isWithinRoot(resolvedPath, rootPath) {
 }
 
 /**
+ * 沿最近存在的祖先目录解析物理真实路径（fs.realpathSync），防止软链接（Symlink）或目录联接（NTFS Junction）越界逃逸。
+ */
+export function resolveExistingRealPath(targetPath) {
+  let current = path.resolve(targetPath);
+  const tail = [];
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return path.resolve(targetPath);
+    }
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+  const realBase = fs.realpathSync(current);
+  return tail.length > 0 ? path.join(realBase, ...tail) : realBase;
+}
+
+function assertNoBlockedSegmentsOrSensitiveFile(targetPath, rootPath, logger) {
+  const relativeToRoot = path.relative(rootPath, targetPath);
+  const segments = relativeToRoot.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segments) {
+    if (BLOCKED_PATH_SEGMENTS.has(seg.toLowerCase())) {
+      logger?.warn('security_path_blocked_segment', { segment: seg });
+      const err = new Error(`禁止访问受保护目录: ${seg}`);
+      err.code = 'PATH_FORBIDDEN';
+      throw err;
+    }
+  }
+
+  const base = path.basename(targetPath);
+  if (SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(base))) {
+    logger?.warn('security_path_blocked_file', { basename: base });
+    const err = new Error(`禁止访问敏感文件: ${base}`);
+    err.code = 'PATH_FORBIDDEN';
+    throw err;
+  }
+}
+
+/**
  * 严格校验目标路径是否位于允许的根目录下（工作区根目录、本机 academicRoot 或工作台数据目录 dataDir），
- * 并拦截 .git / .env / 私钥 / machine.local.json / logs 等敏感路径。
+ * 同时校验词法路径与 realpathSync 物理落点，拦截软链逃逸以及 .git / .env / 私钥 / machine.local.json / logs 等敏感路径。
  */
 export function resolveAndValidateAllowedPath(targetPath, { workspaceRoot, academicRoot, dataDir, logger } = {}) {
   if (typeof targetPath !== 'string' || !targetPath.trim()) {
@@ -106,24 +146,21 @@ export function resolveAndValidateAllowedPath(targetPath, { workspaceRoot, acade
     throw err;
   }
 
-  const relativeToRoot = path.relative(matchedRoot, resolved);
-  const segments = relativeToRoot.split(/[\\/]+/).filter(Boolean);
-  for (const seg of segments) {
-    if (BLOCKED_PATH_SEGMENTS.has(seg.toLowerCase())) {
-      logger?.warn('security_path_blocked_segment', { segment: seg });
-      const err = new Error(`禁止访问受保护目录: ${seg}`);
-      err.code = 'PATH_FORBIDDEN';
-      throw err;
-    }
-  }
+  // 1. 词法路径段与敏感文件名检查
+  assertNoBlockedSegmentsOrSensitiveFile(resolved, matchedRoot, logger);
 
-  const base = path.basename(resolved);
-  if (SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(base))) {
-    logger?.warn('security_path_blocked_file', { basename: base });
-    const err = new Error(`禁止访问敏感文件: ${base}`);
+  // 2. 物理真实路径（Symlink / NTFS Junction）越界与敏感目标二次复核
+  const realTarget = resolveExistingRealPath(resolved);
+  const realAllowedRoots = allowedRoots.map((root) => resolveExistingRealPath(root));
+  const matchedRealRoot = realAllowedRoots.find((realRoot) => isWithinRoot(realTarget, realRoot));
+  if (!matchedRealRoot) {
+    logger?.warn('security_symlink_escape_blocked', { lexicalPath: resolved, realPath: realTarget });
+    const err = new Error('目标路径通过符号链接或目录联接越出允许范围');
     err.code = 'PATH_FORBIDDEN';
     throw err;
   }
+
+  assertNoBlockedSegmentsOrSensitiveFile(realTarget, matchedRealRoot, logger);
 
   return resolved;
 }

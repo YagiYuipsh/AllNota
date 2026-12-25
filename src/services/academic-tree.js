@@ -5,6 +5,13 @@ import { normalizeCourse } from './record-service.js';
 import { resolveAndValidateAllowedPath } from './security.js';
 import { atomicWriteJson } from './store.js';
 import { formatBeijingISO } from './time.js';
+import {
+  assertNonEmptyString,
+  assertOptionalString,
+  assertPlainObject,
+  createValidationError,
+  LIMITS,
+} from './validator.js';
 
 const TERM_ORDER = {
   fall: 1,
@@ -21,6 +28,8 @@ const DEFAULT_IGNORED_PATTERNS = [
   '^node_modules$',
   '^\\.git$',
 ];
+
+const MAX_IGNORE_PATTERN_LEN = 120;
 
 /**
  * 解析学年学期目录名用于倒序排列（最新学期排最前）。
@@ -55,7 +64,9 @@ export function loadAcademicMeta(ctx) {
       ignoredDirPatterns: Array.isArray(parsed.ignoredDirPatterns) && parsed.ignoredDirPatterns.length > 0
         ? parsed.ignoredDirPatterns
         : DEFAULT_IGNORED_PATTERNS,
-      courses: parsed.courses && typeof parsed.courses === 'object' ? parsed.courses : {},
+      courses: parsed.courses && typeof parsed.courses === 'object' && !Array.isArray(parsed.courses)
+        ? parsed.courses
+        : {},
     };
   } catch {
     return { schemaVersion: 1, ignoredDirPatterns: DEFAULT_IGNORED_PATTERNS, courses: {} };
@@ -64,6 +75,7 @@ export function loadAcademicMeta(ctx) {
 
 function compileIgnoreMatchers(patterns) {
   return patterns.map((p) => {
+    if (typeof p !== 'string' || !p || p.length > MAX_IGNORE_PATTERN_LEN) return null;
     try {
       return new RegExp(p, 'i');
     } catch {
@@ -78,7 +90,7 @@ function isHiddenDirName(name, matchers) {
 }
 
 function assertSafeSegment(seg, label) {
-  if (typeof seg !== 'string' || !seg.trim() || seg.includes('..') || /[\\/]/.test(seg)) {
+  if (typeof seg !== 'string' || !seg.trim() || seg.includes('\0') || seg.includes('..') || /[\\/]/.test(seg)) {
     const err = new Error(`非法的 ${label} 名称: ${seg}`);
     err.code = 'INVALID_PATH';
     throw err;
@@ -86,10 +98,31 @@ function assertSafeSegment(seg, label) {
   return seg.trim();
 }
 
+function validateCourseLinkUrl(rawUrl) {
+  const urlStr = assertNonEmptyString(rawUrl, 'links[].url', LIMITS.COURSE_LINK_URL_MAX);
+  if (!/^https?:\/\/\S+$/i.test(urlStr)) {
+    throw createValidationError(`课程外链必须以 http:// 或 https:// 开头且不含空白字符: ${urlStr}`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    throw createValidationError(`无效的课程外链 URL: ${urlStr}`);
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    throw createValidationError(`无效的课程外链协议或主机名: ${urlStr}`);
+  }
+  return urlStr;
+}
+
 /**
  * 第一层懒加载：列出所有学期，并仅展开当前选中学期下的课程与一级模块胶囊。
  */
 export function getAcademicOverview(ctx, { semester, showHidden = false } = {}, { logger } = {}) {
+  if (semester !== undefined && semester !== '') {
+    assertSafeSegment(semester, 'semester');
+  }
+
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
   const academicRoot = localConfig.academicRoot;
 
@@ -112,6 +145,25 @@ export function getAcademicOverview(ctx, { semester, showHidden = false } = {}, 
       reason: 'not_found',
       academicRoot,
       message: `学习资料目录不存在或尚未挂载：${academicRoot}`,
+      semesters: [],
+      activeSemester: null,
+      courses: [],
+    };
+  }
+
+  let rootStat;
+  try {
+    rootStat = fs.statSync(academicRoot);
+  } catch {
+    rootStat = null;
+  }
+  if (!rootStat || !rootStat.isDirectory()) {
+    logger?.warn('academic_root_not_directory', { academicRoot });
+    return {
+      available: false,
+      reason: 'not_directory',
+      academicRoot,
+      message: `配置的 academicRoot 不是有效文件夹：${academicRoot}`,
       semesters: [],
       activeSemester: null,
       courses: [],
@@ -178,6 +230,15 @@ export function getAcademicOverview(ctx, { semester, showHidden = false } = {}, 
     const normCode = normalizeCourse(courseDirName);
     const savedMeta = meta.courses[normCode] || { links: [], note: '' };
 
+    const safeLinks = Array.isArray(savedMeta.links)
+      ? savedMeta.links.filter(
+        (item) => item && typeof item === 'object' && typeof item.url === 'string' && /^https?:\/\/\S+$/i.test(item.url.trim()),
+      ).map((item) => ({
+        label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '链接',
+        url: item.url.trim(),
+      }))
+      : [];
+
     return {
       name: courseDirName,
       code: normCode,
@@ -185,8 +246,8 @@ export function getAcademicOverview(ctx, { semester, showHidden = false } = {}, 
       modules,
       hiddenModuleCount,
       rootFileCount,
-      links: Array.isArray(savedMeta.links) ? savedMeta.links : [],
-      note: savedMeta.note || '',
+      links: safeLinks,
+      note: typeof savedMeta.note === 'string' ? savedMeta.note : '',
     };
   });
 
@@ -211,15 +272,20 @@ export function listAcademicDirectory(ctx, {
 } = {}, { logger } = {}) {
   const { config: localConfig } = loadLocalConfig(ctx, { logger });
   const academicRoot = localConfig.academicRoot;
-  if (!academicRoot || !fs.existsSync(academicRoot)) {
-    const err = new Error('学习资料目录未配置或不存在');
+  if (!academicRoot || !fs.existsSync(academicRoot) || !fs.statSync(academicRoot).isDirectory()) {
+    const err = new Error('学习资料目录未配置或不是有效文件夹');
     err.code = 'ACADEMIC_UNAVAILABLE';
     throw err;
   }
 
   const safeSemester = assertSafeSegment(semester, 'semester');
   const safeCourse = assertSafeSegment(course, 'course');
-  const cleanSub = typeof subPath === 'string' ? subPath.replace(/^[/\\]+|[/\\]+$/g, '') : '';
+  if (typeof subPath !== 'string' || subPath.includes('\0')) {
+    const err = new Error('非法的 subPath 参数');
+    err.code = 'INVALID_PATH';
+    throw err;
+  }
+  const cleanSub = subPath.replace(/^[/\\]+|[/\\]+$/g, '');
   if (cleanSub.split(/[\\/]+/).some((part) => part === '..')) {
     const err = new Error('禁止使用 .. 越界访问上级目录');
     err.code = 'PATH_FORBIDDEN';
@@ -298,27 +364,42 @@ export function listAcademicDirectory(ctx, {
   };
 }
 
-export function saveCourseMeta(ctx, { course, links, note }, { logger } = {}) {
-  const code = normalizeCourse(course);
+export function saveCourseMeta(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '课程元信息参数');
+  const rawCourse = assertNonEmptyString(params.course, 'course', LIMITS.DEADLINE_COURSE_MAX);
+  if (/[\\/\x00-\x1f]/.test(rawCourse)) {
+    throw createValidationError('course 包含非法字符');
+  }
+  const code = normalizeCourse(rawCourse);
   if (!code) {
-    const err = new Error('course 不能为空');
-    err.code = 'INVALID_INPUT';
-    throw err;
+    throw createValidationError('course 不能为空');
   }
 
   const meta = loadAcademicMeta(ctx);
-  const cleanLinks = Array.isArray(links)
-    ? links
-      .filter((item) => item && typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim()))
-      .map((item) => ({
-        label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '链接',
-        url: item.url.trim(),
-      }))
-    : (meta.courses[code]?.links || []);
+
+  let cleanLinks = meta.courses[code]?.links || [];
+  if (params.links !== undefined) {
+    if (!Array.isArray(params.links)) {
+      throw createValidationError('links 必须是数组');
+    }
+    if (params.links.length > LIMITS.COURSE_LINKS_MAX_ITEMS) {
+      throw createValidationError(`课程外链数量超出限制（最多 ${LIMITS.COURSE_LINKS_MAX_ITEMS} 条）`);
+    }
+    cleanLinks = params.links.map((item, idx) => {
+      assertPlainObject(item, `links[${idx}]`);
+      const url = validateCourseLinkUrl(item.url);
+      const label = assertOptionalString(item.label, `links[${idx}].label`, LIMITS.COURSE_LINK_LABEL_MAX) || '链接';
+      return { label, url };
+    });
+  }
+
+  const cleanNote = params.note !== undefined
+    ? (assertOptionalString(params.note, 'note', LIMITS.COURSE_NOTE_MAX) ?? '')
+    : (meta.courses[code]?.note || '');
 
   meta.courses[code] = {
     links: cleanLinks,
-    note: typeof note === 'string' ? note.trim() : (meta.courses[code]?.note || ''),
+    note: cleanNote,
   };
 
   atomicWriteJson(ctx.academicMetaPath, meta, { logger });

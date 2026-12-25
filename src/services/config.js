@@ -1,55 +1,31 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isWithinRoot } from './security.js';
+import { atomicWriteJson } from './store.js';
+import {
+  assertBoundedInteger,
+  assertEnum,
+  assertPlainObject,
+  createValidationError,
+  LIMITS,
+  validateConfigurableDirectoryPath,
+} from './validator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_APP_ROOT = path.resolve(__dirname, '..', '..');
-const RETRYABLE_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 export const UNSORTED_BUCKET = '_unsorted';
 
-function sleepSync(ms) {
-  const buffer = new SharedArrayBuffer(4);
-  const view = new Int32Array(buffer);
-  Atomics.wait(view, 0, 0, ms);
-}
-
-function writeJsonAtomicWithRetry(filePath, data, { logger, maxRetries = 5, baseDelayMs = 30 } = {}) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const suffix = `${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
-  const tmpPath = `${filePath}.tmp.${suffix}`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-
-  let attempts = 0;
-  try {
-    while (true) {
-      try {
-        fs.renameSync(tmpPath, filePath);
-        if (attempts > 0) {
-          logger?.warn('config_atomic_rename_retried', { file: path.basename(filePath), retries: attempts });
-        }
-        return;
-      } catch (err) {
-        if (RETRYABLE_FS_CODES.has(err.code) && attempts < maxRetries) {
-          attempts += 1;
-          sleepSync(baseDelayMs * (2 ** (attempts - 1)));
-          continue;
-        }
-        throw err;
-      }
-    }
-  } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw err;
-  }
-}
+const ALLOWED_LOCAL_CONFIG_KEYS = new Set([
+  'machineName',
+  'dataDir',
+  'academicRoot',
+  'port',
+  'logLevel',
+]);
 
 function normalizePathInput(rawPath) {
   if (typeof rawPath !== 'string') return '';
@@ -99,6 +75,26 @@ export function sanitizeMachineName(rawName) {
   const candidate = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : os.hostname();
   const cleaned = candidate.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
   return cleaned || 'LocalPC';
+}
+
+function validateExplicitMachineName(rawName) {
+  if (typeof rawName !== 'string') {
+    throw createValidationError('machineName 必须是字符串');
+  }
+  if (rawName.includes('\0')) {
+    throw createValidationError('machineName 包含非法空字节');
+  }
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    throw createValidationError('machineName 不能为空');
+  }
+  if (trimmed.length > LIMITS.MACHINE_NAME_MAX_LEN) {
+    throw createValidationError(`machineName 长度超出限制（最多 ${LIMITS.MACHINE_NAME_MAX_LEN} 字符）`);
+  }
+  if (!/[A-Za-z0-9]/.test(trimmed)) {
+    throw createValidationError('machineName 必须包含至少一个英文字母或数字（用于跨机同步文件名标识）');
+  }
+  return sanitizeMachineName(trimmed);
 }
 
 /**
@@ -292,8 +288,43 @@ export function loadLocalConfig(ctx, { logger } = {}) {
 }
 
 export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
+  assertPlainObject(patch, '本机设置参数');
+  for (const key of Object.keys(patch)) {
+    if (!ALLOWED_LOCAL_CONFIG_KEYS.has(key)) {
+      throw createValidationError(`本机设置不支持未知字段: "${key}"`);
+    }
+  }
+
   const current = loadLocalConfig(ctx, { logger }).config;
-  const nextDataDirRaw = patch.dataDir !== undefined ? normalizePathInput(patch.dataDir) : current.dataDir;
+
+  const validatedMachineName = patch.machineName !== undefined
+    ? validateExplicitMachineName(patch.machineName)
+    : current.machineName;
+
+  const nextDataDirRaw = patch.dataDir !== undefined
+    ? validateConfigurableDirectoryPath(patch.dataDir, 'dataDir', {
+      appRoot: ctx.appRoot,
+      workspaceRoot: ctx.workspaceRoot,
+      allowDefaultAppDataDir: true,
+    })
+    : current.dataDir;
+
+  const nextAcademicRoot = patch.academicRoot !== undefined
+    ? validateConfigurableDirectoryPath(patch.academicRoot, 'academicRoot', {
+      appRoot: ctx.appRoot,
+      workspaceRoot: ctx.workspaceRoot,
+      allowDefaultAppDataDir: false,
+    })
+    : current.academicRoot;
+
+  const nextPort = patch.port !== undefined
+    ? assertBoundedInteger(patch.port, 'port', { min: 1024, max: 65535 })
+    : current.port;
+
+  const nextLogLevel = patch.logLevel !== undefined
+    ? assertEnum(patch.logLevel, 'logLevel', ['debug', 'info', 'warn', 'error'])
+    : current.logLevel;
+
   const prevEffectiveDataDir = ctx.dataDir;
   const nextEffectiveDataDir = resolveConfiguredDataDir(ctx.appRoot, nextDataDirRaw);
 
@@ -309,14 +340,14 @@ export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
   }
 
   const next = {
-    machineName: patch.machineName !== undefined ? sanitizeMachineName(patch.machineName) : current.machineName,
+    machineName: validatedMachineName,
     dataDir: nextDataDirRaw,
-    academicRoot: patch.academicRoot !== undefined ? normalizePathInput(patch.academicRoot) : current.academicRoot,
-    port: Number.isInteger(patch.port) && patch.port >= 1024 && patch.port <= 65535 ? patch.port : current.port,
-    logLevel: ['debug', 'info', 'warn', 'error'].includes(patch.logLevel) ? patch.logLevel : current.logLevel,
+    academicRoot: nextAcademicRoot,
+    port: nextPort,
+    logLevel: nextLogLevel,
   };
 
-  writeJsonAtomicWithRetry(ctx.localConfigPath, next, { logger });
+  atomicWriteJson(ctx.localConfigPath, next, { logger });
 
   if (!ctx._pinnedDataDir) {
     applyDataDirToContext(ctx, nextEffectiveDataDir);
@@ -334,10 +365,28 @@ export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
 }
 
 export function loadWorkspaceConfig(ctx) {
-  const raw = fs.readFileSync(ctx.workspaceConfigPath, 'utf8');
-  const parsed = JSON.parse(raw);
-  const projects = Array.isArray(parsed.projects) ? parsed.projects : [];
-  const domains = Array.isArray(parsed.domains) ? parsed.domains : [];
+  let parsed;
+  try {
+    const raw = fs.readFileSync(ctx.workspaceConfigPath, 'utf8');
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    const wrapped = new Error(`workspace.json 读取或解析失败: ${err.message}`);
+    wrapped.code = 'INVALID_WORKSPACE_CONFIG';
+    throw wrapped;
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const err = new Error('workspace.json 根节点必须是对象');
+    err.code = 'INVALID_WORKSPACE_CONFIG';
+    throw err;
+  }
+
+  const domains = Array.isArray(parsed.domains)
+    ? parsed.domains.filter((d) => d && typeof d.id === 'string' && /^[a-z0-9_-]+$/i.test(d.id))
+    : [];
+  const projects = Array.isArray(parsed.projects)
+    ? parsed.projects.filter((p) => p && typeof p.id === 'string' && /^[a-z0-9_-]+$/i.test(p.id))
+    : [];
   return { schemaVersion: parsed.schemaVersion || 1, domains, projects };
 }
 
@@ -375,12 +424,30 @@ export function assertValidProjectId(workspace, projectId, { allowUnsorted = fal
   return project;
 }
 
+function resolveWorkspaceRelativePath(workspaceRoot, relPath, label) {
+  if (typeof relPath !== 'string' || !relPath.trim()) return null;
+  if (relPath.includes('\0')) {
+    const err = new Error(`${label} 包含非法空字节`);
+    err.code = 'PATH_FORBIDDEN';
+    err.status = 403;
+    throw err;
+  }
+  const resolved = path.resolve(workspaceRoot, relPath);
+  if (!isWithinRoot(resolved, workspaceRoot)) {
+    const err = new Error(`workspace.json 中的 ${label} 超出工作区根目录边界: ${relPath}`);
+    err.code = 'PATH_FORBIDDEN';
+    err.status = 403;
+    throw err;
+  }
+  return resolved;
+}
+
 export function resolveProjectPath(ctx, localConfig, project) {
   if (project.externalRootKey === 'academicRoot') {
     return localConfig.academicRoot ? path.resolve(localConfig.academicRoot) : null;
   }
   if (project.relativePath) {
-    return path.resolve(ctx.workspaceRoot, project.relativePath);
+    return resolveWorkspaceRelativePath(ctx.workspaceRoot, project.relativePath, 'relativePath');
   }
   return null;
 }
@@ -388,19 +455,19 @@ export function resolveProjectPath(ctx, localConfig, project) {
 export function resolveRepoPath(ctx, project) {
   if (!project.syncRepo) return null;
   const rel = project.repoRelativePath || project.relativePath;
-  return rel ? path.resolve(ctx.workspaceRoot, rel) : null;
+  return rel ? resolveWorkspaceRelativePath(ctx.workspaceRoot, rel, 'repoRelativePath') : null;
 }
 
 /**
  * 切换项目状态（active / paused）并持久化到 data/workspace.json。
  * 这里的 status 是工作台层面的“提醒与同步开关”，与项目文件夹物理路径无关。
  */
-export function updateProjectStatus(ctx, { projectId, status }, { logger } = {}) {
+export function updateProjectStatus(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '项目状态参数');
+  const { projectId, status } = params;
   const normalized = status === 'pause' ? 'paused' : status;
   if (normalized !== 'active' && normalized !== 'paused') {
-    const err = new Error('status 仅支持 active 或 paused');
-    err.code = 'INVALID_INPUT';
-    throw err;
+    throw createValidationError('status 仅支持 active 或 paused');
   }
 
   const raw = JSON.parse(fs.readFileSync(ctx.workspaceConfigPath, 'utf8'));
@@ -415,15 +482,13 @@ export function updateProjectStatus(ctx, { projectId, status }, { logger } = {})
   }
 
   if (target.id === 'allnota' && normalized === 'paused') {
-    const err = new Error('AllNota 工作台自身必须保持 active，以确保工作台数据同步正常');
-    err.code = 'INVALID_INPUT';
-    throw err;
+    throw createValidationError('AllNota 工作台自身必须保持 active，以确保工作台数据同步正常');
   }
 
   const previousStatus = target.status || 'active';
   target.status = normalized;
 
-  writeJsonAtomicWithRetry(ctx.workspaceConfigPath, raw, { logger });
+  atomicWriteJson(ctx.workspaceConfigPath, raw, { logger });
 
   logger?.info('project_status_updated', {
     projectId: target.id,

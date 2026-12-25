@@ -6,6 +6,19 @@
 
 ---
 
+## DEV-005 · 2026-12-25 · 统一运行时输入校验、严格公历日期、配置目录边界与软链越界防护
+
+- **开发代号**：`DEV-005`
+- **关联分支**：`feat/DEV-005-input-validation-hardening`
+- **需求背景**：审计发现本机配置目录（`dataDir` / `academicRoot`）缺乏危险系统路径拦截、`resolveAndValidateAllowedPath` 仅校验词法路径未防软链/Junction 越界、`extractDateKey` 会放行 `2026-02-29` 等 V8 自动进位假日期、MCP `executeTool` 未执行运行时 Schema 校验，且更新接口与字段长度约束不完整。
+- **核心改动**：
+  1. `src/services/validator.js`：新增零依赖通用校验器，覆盖 JSON Schema 子集运行时校验（拦截未知字段、错误类型、越界数值与非法枚举）、严格公历日期/ISO-8601 解析（拦截平年 2 月 29 日与大小月越界）、统一字段/数组长度上限与本机绝对目录安全边界校验。
+  2. `src/services/security.js` & `src/server.js`：`resolveAndValidateAllowedPath` 与文档预览新增 `fs.realpathSync` 物理路径二次复核，彻底阻断软链接/目录联接（NTFS Junction）跨目录或跨项目越界读取及敏感文件绕过；文档预览新增二进制文件拦截与严格整数查询参数解析。
+  3. `src/services/{config,record-service,handoff-service,academic-tree}.js` & `src/mcp-server.js`：消除 `config.js` 与 `store.js` 重复原子写代码；校验 `workspace.json` 中 `relativePath` 越界；补齐 `updateDeadline` / `updateInboxItem` 的非空与防重不变量；课程外链非法 URL 改为显式报错而非静默丢弃；MCP 全量工具启用运行时 Schema 校验与 256KB 单行帧上限。
+  4. `tests/validation.test.js`：新增输入合法性与软链/Junction 安全边界专项单元测试。
+
+---
+
 ## DEV-004 · 2026-12-25 · 前端零构建按页面目录模块化拆分（`pages/*` + `js/core` + `js/modals`）
 
 - **开发代号**：`DEV-004`
