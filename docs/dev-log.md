@@ -6,6 +6,18 @@
 
 ---
 
+## DEV-006 · 2026-12-25 · Linear 极客命令台 UI 视觉与侧边栏布局重构
+
+- **开发代号**：`DEV-006`
+- **关联分支**：`feat/DEV-006-linear-ui-redesign`
+- **需求背景**：原顶部通栏导航在大屏下占用纵向空间较多，且整体蓝灰卡片视觉偏厚重；结合用户选定的 Linear Precision 极客命令台风格，升级为左侧常驻窄导航栏与高信息密度、极细边框的暗/亮双色视觉体系。
+- **核心改动**：
+  1. `src/public/index.html` & `src/public/styles.css`：将顶部栏重构为左侧常驻 232px 窄导航栏（移动端自动折叠回紧凑顶栏），引入 Linear 深空炭黑（`#0b0c0e`）/ 纸白（`#fafafa`）与冷紫蓝（Indigo `#6366f1`）双主题变量、1px 半透明细边框、`tabular-nums` 等宽数字与纤细滚动条。
+  2. `src/public/js/core/theme.js`：同步更新 PWA `theme-color` 元信息为新主题底色。
+  3. `src/public/pages/{overview,academic,sync,timeline}/*.css`：统一各子页面卡片、胶囊、列表行与代码预览区的间距、边框与悬停反馈，保持 100% 兼容现有交互与单测。
+
+---
+
 ## DEV-005 · 2026-12-25 · 统一运行时输入校验、严格公历日期、配置目录边界与软链越界防护
 
 - **开发代号**：`DEV-005`
