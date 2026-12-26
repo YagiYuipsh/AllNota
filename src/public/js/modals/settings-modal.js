@@ -1,9 +1,9 @@
 import { apiRequest, escapeHtml } from '../api.js';
 import { loadBootstrap, loadGitStatus } from '../core/actions.js';
 import { notifyStateChange, state } from '../core/state.js';
-import { closeModal, openModal, openPathInExplorer, showToast } from '../core/ui.js';
+import { bindDirectoryPickers, closeModal, openModal, openPathInExplorer, showToast } from '../core/ui.js';
 
-function renderProjectOverrideRows(projects, overrides) {
+function renderProjectOverrideRows(projects, overrides, defaultFallbackDir = '') {
   const configurable = projects.filter((p) => p.id !== 'allnota' && p.externalRootKey !== 'academicRoot');
   if (configurable.length === 0) {
     return '<div class="record-meta">当前暂无可单独配置路径的项目。</div>';
@@ -17,6 +17,7 @@ function renderProjectOverrideRows(projects, overrides) {
     const hasSeparateRepo = Boolean(
       customRepoPath || (proj.repoRelativePath && proj.repoRelativePath !== proj.relativePath),
     );
+    const rowFallback = proj.resolvedPath || defaultFallbackDir || '';
 
     let statusBadge = '';
     if (isNotPresent) {
@@ -49,24 +50,44 @@ function renderProjectOverrideRows(projects, overrides) {
           </label>
         </div>
         <div class="record-meta">${escapeHtml(defaultHint)}</div>
-        <input
-          type="text"
-          class="override-input"
-          data-ov-path="${escapeHtml(proj.id)}"
-          value="${escapeHtml(customPath)}"
-          placeholder="留空走默认工作区路径，或填本机绝对路径（如 E:\\Code\\${escapeHtml(proj.id)}）"
-          ${isNotPresent ? 'disabled' : ''}
-        />
+        <div class="input-with-picker">
+          <input
+            type="text"
+            class="override-input"
+            data-ov-path="${escapeHtml(proj.id)}"
+            value="${escapeHtml(customPath)}"
+            placeholder="留空走默认工作区路径，或选本机绝对路径（如 E:\\Code\\${escapeHtml(proj.id)}）"
+            ${isNotPresent ? 'disabled' : ''}
+          />
+          <button
+            type="button"
+            class="btn btn-xs btn-pick-dir"
+            data-pick-target="[data-ov-path=&quot;${escapeHtml(proj.id)}&quot;]"
+            data-pick-title="选择项目「${escapeHtml(proj.name)}」的本机目录"
+            data-pick-fallback="${escapeHtml(rowFallback)}"
+            ${isNotPresent ? 'disabled' : ''}
+          >📂 选择...</button>
+        </div>
         ${proj.syncRepo ? `
           <div class="override-repo-wrap ${hasSeparateRepo ? '' : 'hidden'}" data-ov-repo-wrap="${escapeHtml(proj.id)}">
-            <input
-              type="text"
-              class="override-input"
-              data-ov-repo="${escapeHtml(proj.id)}"
-              value="${escapeHtml(customRepoPath)}"
-              placeholder="可选：本机 Git 仓库根目录（留空则跟随上方项目路径）"
-              ${isNotPresent ? 'disabled' : ''}
-            />
+            <div class="input-with-picker">
+              <input
+                type="text"
+                class="override-input"
+                data-ov-repo="${escapeHtml(proj.id)}"
+                value="${escapeHtml(customRepoPath)}"
+                placeholder="可选：本机 Git 仓库根目录（留空则跟随上方项目路径）"
+                ${isNotPresent ? 'disabled' : ''}
+              />
+              <button
+                type="button"
+                class="btn btn-xs btn-pick-dir"
+                data-pick-target="[data-ov-repo=&quot;${escapeHtml(proj.id)}&quot;]"
+                data-pick-title="选择项目「${escapeHtml(proj.name)}」的 Git 仓库根目录"
+                data-pick-fallback="${escapeHtml(proj.resolvedRepoPath || rowFallback)}"
+                ${isNotPresent ? 'disabled' : ''}
+              >📂 选择...</button>
+            </div>
           </div>
           ${!hasSeparateRepo ? `
             <div>
@@ -91,22 +112,49 @@ export function openSettingsModal() {
         <input type="text" id="cfg-machine" value="${escapeHtml(m.machineName || '')}" required />
       </div>
       <div class="form-field" style="margin-top:10px;">
-        <label>工作台数据目录 (dataDir · 推荐填 Google Drive 同步文件夹，留空默认本机 data/)</label>
-        <input type="text" id="cfg-datadir" value="${escapeHtml(m.dataDir || '')}" placeholder="例如 G:\\我的云端硬盘\\AllNota-Data" />
+        <label>工作台数据目录 (dataDir · 推荐选 Google Drive 同步文件夹，留空默认本机 data/)</label>
+        <div class="input-with-picker">
+          <input type="text" id="cfg-datadir" value="${escapeHtml(m.dataDir || '')}" placeholder="例如 G:\\我的云端硬盘\\AllNota-Data" />
+          <button
+            type="button"
+            class="btn btn-sm btn-pick-dir"
+            data-pick-target="#cfg-datadir"
+            data-pick-title="选择 AllNota 工作台数据目录 (dataDir)"
+            data-pick-fallback="${escapeHtml(m.effectiveDataDir || '')}"
+          >📂 选择...</button>
+        </div>
         <div class="record-meta">
-          当前生效：${escapeHtml(m.effectiveDataDir || 'data/')}。若新目录为空会自动迁移当前数据过去；另一台电脑填同一云盘目录则直接接入已有数据（不覆盖）。
+          当前生效：${escapeHtml(m.effectiveDataDir || 'data/')}。若新目录为空会自动迁移当前数据过去；另一台电脑选同一云盘目录则直接接入已有数据（不覆盖）。
         </div>
       </div>
       <div class="form-field" style="margin-top:10px;">
         <label>本机默认工作区根目录 (workspaceRoot · 留空自动推导，两台电脑项目父目录不同时可覆盖)</label>
-        <input type="text" id="cfg-workspace-root" value="${escapeHtml(m.workspaceRootConfigured || '')}" placeholder="留空自动推导：${escapeHtml(m.defaultWorkspaceRoot || '')}" />
+        <div class="input-with-picker">
+          <input type="text" id="cfg-workspace-root" value="${escapeHtml(m.workspaceRootConfigured || '')}" placeholder="留空自动推导：${escapeHtml(m.defaultWorkspaceRoot || '')}" />
+          <button
+            type="button"
+            class="btn btn-sm btn-pick-dir"
+            data-pick-target="#cfg-workspace-root"
+            data-pick-title="选择本机默认工作区根目录 (workspaceRoot)"
+            data-pick-fallback="${escapeHtml(m.workspaceRoot || m.defaultWorkspaceRoot || '')}"
+          >📂 选择...</button>
+        </div>
         <div class="record-meta">
           当前生效：${escapeHtml(m.workspaceRoot || '')}（所有未单独覆写的相对路径项目均基于此目录解析；AllNota 自身固定指向当前程序目录）。
         </div>
       </div>
       <div class="form-field" style="margin-top:10px;">
         <label>学习资料根目录 (academicRoot)</label>
-        <input type="text" id="cfg-academic" value="${escapeHtml(m.academicRoot || '')}" placeholder="例如 D:\\Study" />
+        <div class="input-with-picker">
+          <input type="text" id="cfg-academic" value="${escapeHtml(m.academicRoot || '')}" placeholder="例如 D:\\Study" />
+          <button
+            type="button"
+            class="btn btn-sm btn-pick-dir"
+            data-pick-target="#cfg-academic"
+            data-pick-title="选择学习资料根目录 (academicRoot)"
+            data-pick-fallback="${escapeHtml(m.academicRoot || '')}"
+          >📂 选择...</button>
+        </div>
       </div>
       <div class="form-field" style="margin-top:10px;">
         <label>日志级别</label>
@@ -119,11 +167,11 @@ export function openSettingsModal() {
         <div class="override-section-header">
           <div>
             <strong>本机项目路径映射（类似 .env · 仅当前电脑生效）</strong>
-            <div class="record-meta">不同电脑项目位置不同时可逐项填绝对路径；勾选「本机无此项目」可静默跳过该项目的本机 Git 扫描，不影响另一台电脑状态。</div>
+            <div class="record-meta">不同电脑项目位置不同时可逐项选择文件夹路径；勾选「本机无此项目」可静默跳过该项目的本机 Git 扫描，不影响另一台电脑状态。</div>
           </div>
         </div>
         <div id="cfg-project-overrides" class="override-list">
-          ${renderProjectOverrideRows(projects, overrides)}
+          ${renderProjectOverrideRows(projects, overrides, m.workspaceRoot || '')}
         </div>
       </div>
 
@@ -134,6 +182,7 @@ export function openSettingsModal() {
     </form>
   `, (body) => {
     body.querySelector('#btn-modal-open-datadir').onclick = () => openPathInExplorer({ openDataDir: true });
+    bindDirectoryPickers(body);
 
     body.querySelectorAll('[data-ov-not-present]').forEach((chk) => {
       chk.onchange = () => {
@@ -141,8 +190,8 @@ export function openSettingsModal() {
         const row = body.querySelector(`[data-override-project="${pid}"]`);
         const disabled = chk.checked;
         row?.classList.toggle('override-disabled', disabled);
-        row?.querySelectorAll('input[type="text"]').forEach((inp) => {
-          inp.disabled = disabled;
+        row?.querySelectorAll('input[type="text"], .btn-pick-dir').forEach((el) => {
+          el.disabled = disabled;
         });
       };
     });

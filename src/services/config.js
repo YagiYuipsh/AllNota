@@ -681,6 +681,7 @@ export function getProjectPathMeta(ctx, localConfig, project) {
 
 /**
  * 收集本机受控的额外安全根目录（供 security.js / launcher.js / server.js 放行自定义路径的项目目录与仓库目录）。
+ * 最小权限约束：仅纳入当前 workspace.json 中真实存在的合法项目且未标记 notPresent 的覆写目录，忽略废弃/未知项目 ID。
  */
 export function collectAllowedExtraRoots(ctx, localConfig) {
   const roots = [];
@@ -698,10 +699,21 @@ export function collectAllowedExtraRoots(ctx, localConfig) {
     pushRoot(ctx.appRoot);
   }
 
+  let validProjectIds = null;
+  if (ctx?.workspaceConfigPath && fs.existsSync(ctx.workspaceConfigPath)) {
+    try {
+      const ws = loadWorkspaceConfig(ctx);
+      validProjectIds = new Set(ws.projects.map((p) => p.id));
+    } catch {
+      validProjectIds = new Set();
+    }
+  }
+
   const overrides = localConfig?.projectOverrides;
   if (overrides && typeof overrides === 'object') {
     for (const [projectId, entry] of Object.entries(overrides)) {
       if (!entry || typeof entry !== 'object') continue;
+      if (validProjectIds && !validProjectIds.has(projectId)) continue;
       if (projectId !== 'allnota' && entry.notPresent === true) continue;
       if (entry.path) pushRoot(entry.path);
       if (entry.repoPath) pushRoot(entry.repoPath);

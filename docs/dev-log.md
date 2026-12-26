@@ -9,13 +9,13 @@
 ## DEV-007 · 2026-12-26 · 本机专属工作区根目录与按项目路径映射（`machine.local.json`）
 
 - **开发代号**：`DEV-007`
-- **关联分支**：`feat/DEV-007-local-project-paths`
-- **需求背景**：多设备（如 PC 与 Desktop）间不仅项目父目录位置可能完全不同，部分项目也仅存在于其中一台设备。原实现所有普通项目强绑定自动推导的 `workspaceRoot + relativePath`，无法单机覆写目录路径，且缺失项目会在 Git 同步中心持续报红标。
+- **关联分支**：`feat/DEV-007-local-project-paths`、`feat/DEV-007-r2-path-picker`
+- **需求背景**：多设备（如 PC 与 Desktop）间不仅项目父目录位置可能完全不同，部分项目也仅存在于其中一台设备。原实现所有普通项目强绑定自动推导的 `workspaceRoot + relativePath`，无法单机覆写目录路径，且缺失项目会在 Git 同步中心持续报红标；同时手工复制粘贴本地路径较为繁琐，需支持直接唤起系统目录选择窗口回填路径。
 - **核心改动**：
   1. `src/services/config.js` & `src/services/validator.js`：`machine.local.json` 新增本机专属可选字段 `workspaceRoot`（覆盖默认工作区根目录）与 `projectOverrides`（按项目 ID 配置本机绝对 `path` / `repoPath` 或勾选 `notPresent: true` 标记本机无此项目）；`allnota` 自身默认解析至 `ctx.appRoot`。
-  2. `src/services/security.js`、`src/services/launcher.js` & `src/server.js`：`resolveAndValidateAllowedPath` 支持安全纳入本机自定义项目路径作为受控根目录（依然严格执行词法、软链/Junction 物理落点复核与 `.env`/`.git` 等敏感拦截）；`/api/bootstrap` 返回每个项目的路径来源与本机存在状态。
-  3. `src/services/git-scanner.js` & `src/services/handoff-service.js`：Git 扫描、状态汇总、一键安全拉取与交接 `gitHead` 读取自动适配本机覆写路径，并静默跳过标记为 `notPresent: true` 的项目（不影响共享 `workspace.json` 的 `active` 状态）。
-  4. `src/public/js/modals/settings-modal.js`、`src/public/pages/sync/index.js`、`src/doctor.js` & `machine.local.example.json`：在「⚙ 设置」弹窗新增本机 `workspaceRoot` 与逐项目路径映射 /「本机无此项目」配置界面；同步中心与自检支持展示本机路径覆写与跳过提示。
+  2. `src/services/security.js`、`src/services/launcher.js` & `src/server.js`：`resolveAndValidateAllowedPath` 支持安全纳入本机自定义项目路径作为受控根目录（`collectAllowedExtraRoots` 严格仅收集存在于 `workspace.json` 的合法项目覆写目录，并执行词法、软链/Junction 物理落点复核与 `.env`/`.git` 等敏感拦截）；`/api/bootstrap` 返回每个项目的路径来源与本机存在状态。
+  3. `src/services/git-scanner.js` & `src/services/handoff-service.js`：Git 扫描、状态汇总、一键安全拉取与交接 `gitHead` 读取自动适配本机覆写路径，静默跳过 `notPresent: true` 项目，并在 30 秒缓存命中时自动比对 `repoPath` 与 `isPaused` 变更防旧缓存穿透。
+  4. `src/public/js/modals/settings-modal.js`、`src/public/js/core/ui.js`、`src/services/launcher.js` & `src/server.js`（`r2` 补充）：新增 `POST /api/pick-directory`（基于 Windows 原生现代 `IFileOpenDialog` 目录选择器 + 环境变量零注入传参 + 单实例防重入锁），为「⚙ 设置」弹窗中 `dataDir`、`workspaceRoot`、`academicRoot` 及所有逐项目覆写路径输入框提供一键「📂 选择...」按钮自动填入所选目录。
 
 ---
 

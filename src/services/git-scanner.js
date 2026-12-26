@@ -210,7 +210,10 @@ async function getRepoStatusCached(ctx, repo, { forceRefresh = false, logger } =
   const now = Date.now();
   if (!forceRefresh) {
     const cached = statusCache.get(repo.id);
-    if (cached && now - cached.ts < CACHE_TTL_MS) {
+    const sameTarget = cached
+      && cached.data?.repoPath === repo.repoPath
+      && Boolean(cached.data?.isPaused) === Boolean(repo.isPaused);
+    if (cached && sameTarget && now - cached.ts < CACHE_TTL_MS) {
       logger?.debug('git_status_cache_hit', { repoId: repo.id });
       return { ...cached.data, fromCache: true };
     }

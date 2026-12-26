@@ -47,6 +47,59 @@ export async function openPathInExplorer(payload) {
   }
 }
 
+export async function pickDirectoryIntoInput(inputEl, {
+  title = '选择本地文件夹',
+  fallbackDir = '',
+  triggerBtn = null,
+} = {}) {
+  if (!inputEl || inputEl.disabled) return null;
+  const originalLabel = triggerBtn ? triggerBtn.textContent : '';
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = '选择中...';
+  }
+  try {
+    const initialDir = (inputEl.value || '').trim() || fallbackDir || '';
+    const res = await apiRequest('/api/pick-directory', {
+      method: 'POST',
+      body: { title, initialDir },
+    });
+    if (!res.cancelled && res.path) {
+      inputEl.value = res.path;
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+      inputEl.focus();
+      showToast('已填入所选目录路径');
+      return res.path;
+    }
+    return null;
+  } catch (err) {
+    showToast(`选择目录失败: ${err.message}`);
+    return null;
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.textContent = originalLabel;
+      triggerBtn.disabled = Boolean(inputEl.disabled);
+    }
+  }
+}
+
+export function bindDirectoryPickers(containerEl) {
+  if (!containerEl) return;
+  containerEl.querySelectorAll('[data-pick-target]').forEach((btn) => {
+    btn.onclick = () => {
+      const selector = btn.dataset.pickTarget;
+      const inputEl = selector ? containerEl.querySelector(selector) : null;
+      if (!inputEl) return;
+      pickDirectoryIntoInput(inputEl, {
+        title: btn.dataset.pickTitle || '选择本地文件夹',
+        fallbackDir: btn.dataset.pickFallback || '',
+        triggerBtn: btn,
+      });
+    };
+  });
+}
+
 export function renderTopBar() {
   const machine = state.bootstrap?.machine;
   if (machine) {

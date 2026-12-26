@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createAppServer } from '../src/server.js';
 import {
+  collectAllowedExtraRoots,
   createRuntimeContext,
   findProject,
   getProjectPathMeta,
@@ -15,6 +16,7 @@ import {
 } from '../src/services/config.js';
 import { clearGitStatusCache, getManagedRepos, pullAllManagedReposFfOnly, scanManagedRepos } from '../src/services/git-scanner.js';
 import { saveHandoff } from '../src/services/handoff-service.js';
+import { resolveNearestExistingDirectory, WIN_FOLDER_PICKER_PS_SCRIPT } from '../src/services/launcher.js';
 
 function initGitRepoWithCommit(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -275,6 +277,165 @@ test('saveLocalConfig rejects invalid workspaceRoot and projectOverrides inputs'
       (err) => err.code === 'INVALID_INPUT',
     );
   } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('DEV-007 r2: directory picker API, ghost override root filtering, and git cache path invalidation work cleanly', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'allnota-lpath-r2-'));
+  const wsRoot = path.join(base, 'ws');
+  const appRoot = path.join(wsRoot, 'projects', 'active', 'AllNota');
+  const dataDir = path.join(appRoot, 'data');
+  const repoDirA = path.join(base, 'RepoA');
+  const repoDirB = path.join(base, 'RepoB');
+  const ghostDir = path.join(base, 'GhostProjectDir');
+
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.cpSync(path.resolve('data.example'), path.join(appRoot, 'data.example'), { recursive: true });
+  fs.copyFileSync(path.resolve('data.example', 'workspace.json'), path.join(dataDir, 'workspace.json'));
+  fs.copyFileSync(path.resolve('data.example', 'academic-meta.json'), path.join(dataDir, 'academic-meta.json'));
+  fs.mkdirSync(ghostDir, { recursive: true });
+
+  initGitRepoWithCommit(appRoot);
+  initGitRepoWithCommit(repoDirA);
+  initGitRepoWithCommit(repoDirB);
+  // 让 repoDirB 多一个未提交文件以便与 repoDirA 区分
+  fs.writeFileSync(path.join(repoDirB, 'dirty.txt'), 'changed\n', 'utf8');
+
+  let releaseFirstPick = null;
+  const pickerCalls = [];
+  const app = createAppServer({
+    appRoot,
+    workspaceRoot: wsRoot,
+    dataDir,
+    logsDir: path.join(appRoot, 'logs'),
+    port: 0,
+    pickDirectoryImpl: async ({ title, initialDir }) => {
+      pickerCalls.push({ title, initialDir });
+      if (title === 'HOLD_OPEN') {
+        await new Promise((resolve) => {
+          releaseFirstPick = resolve;
+        });
+        return { cancelled: true, path: null };
+      }
+      if (title === 'CANCEL_ME') {
+        return { cancelled: true, path: null };
+      }
+      return { cancelled: false, path: repoDirA };
+    },
+  });
+  const { port, url } = await app.listen(0);
+  clearGitStatusCache();
+
+  try {
+    // 1. 验证 Windows C# COM 目录选择器脚本在本机 PowerShell 下真实编译与 COM 实例化通过（不弹窗）
+    if (process.platform === 'win32') {
+      const encoded = Buffer.from(WIN_FOLDER_PICKER_PS_SCRIPT, 'utf16le').toString('base64');
+      const verifyStdout = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+        {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          env: { ...process.env, ALLNOTA_PICKER_VERIFY_ONLY: '1' },
+        },
+      ).trim();
+      const verifyParsed = JSON.parse(verifyStdout.split(/\r?\n/).pop());
+      assert.equal(verifyParsed.ok, true);
+      assert.equal(verifyParsed.verifyOnly, true);
+    }
+
+    // 2. resolveNearestExistingDirectory 自动回退到最近存在的父目录
+    assert.equal(
+      resolveNearestExistingDirectory(path.join(repoDirA, 'non-existent-sub', 'leaf')),
+      repoDirA,
+    );
+
+    const html = await (await fetch(`${url}/`)).text();
+    const token = html.match(/<meta name="allnota-token" content="([0-9a-f]{48})"/)[1];
+    const headers = {
+      Origin: `http://127.0.0.1:${port}`,
+      'X-AllNota-Token': token,
+      'Content-Type': 'application/json',
+    };
+
+    // 3. POST /api/pick-directory CSRF 拦截、正常选目录回填、取消与 409 单实例并发锁
+    const csrfPick = await fetch(`${url}/api/pick-directory`, {
+      method: 'POST',
+      headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'NoToken' }),
+    });
+    assert.equal(csrfPick.status, 403);
+
+    const okPick = await fetch(`${url}/api/pick-directory`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        title: '选择项目目录',
+        initialDir: path.join(repoDirA, 'not-created-yet'),
+      }),
+    });
+    assert.equal(okPick.status, 200);
+    const okPickBody = await okPick.json();
+    assert.equal(okPickBody.cancelled, false);
+    assert.equal(okPickBody.path, repoDirA);
+    assert.equal(pickerCalls[0].initialDir, repoDirA);
+
+    const cancelPick = await fetch(`${url}/api/pick-directory`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: 'CANCEL_ME' }),
+    });
+    assert.equal(cancelPick.status, 200);
+    assert.equal((await cancelPick.json()).cancelled, true);
+
+    const holdPromise = fetch(`${url}/api/pick-directory`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: 'HOLD_OPEN' }),
+    });
+    // 等待第一个请求进入 inFlight
+    await new Promise((r) => setTimeout(r, 25));
+    const busyRes = await fetch(`${url}/api/pick-directory`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: 'SECOND_CLICK' }),
+    });
+    assert.equal(busyRes.status, 409);
+    releaseFirstPick();
+    await holdPromise;
+
+    // 4. collectAllowedExtraRoots 忽略 workspace.json 中不存在的幽灵项目 ID
+    saveLocalConfig(app.ctx, {
+      projectOverrides: {
+        'demo-web-app': { path: repoDirA },
+        'deleted-ghost-proj': { path: ghostDir },
+      },
+    });
+    const { config: reloadedCfg } = loadLocalConfig(app.ctx);
+    const extraRoots = collectAllowedExtraRoots(app.ctx, reloadedCfg);
+    assert.ok(extraRoots.includes(repoDirA));
+    assert.equal(extraRoots.includes(ghostDir), false);
+
+    // 5. Git 状态缓存在外部手工修改 machine.local.json 的路径后无需等待 30 秒立即自动失效
+    const scan1 = await scanManagedRepos(app.ctx, { forceRefresh: false });
+    const demoScan1 = scan1.repos.find((r) => r.id === 'demo-web-app');
+    assert.equal(demoScan1.repoPath, repoDirA);
+    assert.equal(demoScan1.dirtyCount, 0);
+
+    // 模拟外部直接改写 machine.local.json（不触发 clearGitStatusCache）
+    const rawLocal = JSON.parse(fs.readFileSync(app.ctx.localConfigPath, 'utf8'));
+    rawLocal.projectOverrides['demo-web-app'].path = repoDirB;
+    fs.writeFileSync(app.ctx.localConfigPath, JSON.stringify(rawLocal, null, 2), 'utf8');
+
+    const scan2 = await scanManagedRepos(app.ctx, { forceRefresh: false });
+    const demoScan2 = scan2.repos.find((r) => r.id === 'demo-web-app');
+    assert.equal(demoScan2.repoPath, repoDirB);
+    assert.equal(demoScan2.fromCache, false);
+    assert.equal(demoScan2.dirtyCount, 1);
+  } finally {
+    await app.close();
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
