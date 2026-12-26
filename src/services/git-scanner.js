@@ -1,7 +1,12 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadWorkspaceConfig, resolveRepoPath } from './config.js';
+import {
+  isProjectMarkedNotPresent,
+  loadLocalConfig,
+  loadWorkspaceConfig,
+  resolveRepoPath,
+} from './config.js';
 import { getRecordDir, readRecordsInDir } from './store.js';
 import { formatBeijingISO } from './time.js';
 
@@ -60,21 +65,29 @@ function runGitAsync(repoPath, args, { timeoutMs = 15000, logger, repoId, silent
 
 export function getManagedRepos(ctx, { includePaused = false } = {}) {
   const workspace = loadWorkspaceConfig(ctx);
+  const { config: localConfig } = loadLocalConfig(ctx);
   const seenPaths = new Set();
   const managed = [];
   let pausedSkippedCount = 0;
+  let notPresentSkippedCount = 0;
 
   const candidates = workspace.projects
     .filter((p) => p.syncRepo)
     .sort((a, b) => (a.syncPriority || 99) - (b.syncPriority || 99));
 
   for (const proj of candidates) {
+    const isNotPresent = isProjectMarkedNotPresent(localConfig, proj.id);
+    if (isNotPresent) {
+      notPresentSkippedCount += 1;
+      continue;
+    }
+
     const isPaused = proj.status === 'paused';
     if (isPaused && !includePaused) {
       pausedSkippedCount += 1;
       continue;
     }
-    const repoPath = resolveRepoPath(ctx, proj);
+    const repoPath = resolveRepoPath(ctx, proj, localConfig);
     if (!repoPath) continue;
     const key = process.platform === 'win32' ? repoPath.toLowerCase() : repoPath;
     if (seenPaths.has(key)) continue;
@@ -93,6 +106,7 @@ export function getManagedRepos(ctx, { includePaused = false } = {}) {
   }
 
   managed.pausedSkippedCount = pausedSkippedCount;
+  managed.notPresentSkippedCount = notPresentSkippedCount;
   return managed;
 }
 
@@ -222,6 +236,7 @@ async function getRepoStatusCached(ctx, repo, { forceRefresh = false, logger } =
 export async function scanManagedRepos(ctx, { forceRefresh = false, includePaused = false } = {}, { logger } = {}) {
   const managed = getManagedRepos(ctx, { includePaused });
   const pausedSkippedCount = managed.pausedSkippedCount || 0;
+  const notPresentCount = managed.notPresentSkippedCount || 0;
   const repos = await Promise.all(
     managed.map((repo) => getRepoStatusCached(ctx, repo, { forceRefresh, logger })),
   );
@@ -231,6 +246,7 @@ export async function scanManagedRepos(ctx, { forceRefresh = false, includePause
   const summary = {
     total: activeRepos.length,
     pausedCount: includePaused ? repos.filter((r) => r.isPaused).length : pausedSkippedCount,
+    notPresentCount,
     dirtyRepos: activeRepos.filter((r) => r.available && r.dirtyCount > 0).length,
     aheadRepos: activeRepos.filter((r) => r.available && r.ahead > 0).length,
     behindRepos: activeRepos.filter((r) => r.available && r.behind > 0).length,

@@ -22,10 +22,15 @@ export const UNSORTED_BUCKET = '_unsorted';
 const ALLOWED_LOCAL_CONFIG_KEYS = new Set([
   'machineName',
   'dataDir',
+  'workspaceRoot',
   'academicRoot',
+  'projectOverrides',
   'port',
   'logLevel',
 ]);
+
+const ALLOWED_PROJECT_OVERRIDE_KEYS = new Set(['path', 'repoPath', 'notPresent']);
+const PROJECT_ID_RE = /^[a-z0-9_-]+$/i;
 
 function normalizePathInput(rawPath) {
   if (typeof rawPath !== 'string') return '';
@@ -48,14 +53,112 @@ function resolveConfiguredDataDir(appRoot, rawDataDir) {
   return path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(appRoot, cleaned);
 }
 
-function readRawDataDirFromLocalConfig(localConfigPath) {
-  if (!fs.existsSync(localConfigPath)) return '';
+function readLocalConfigRawFields(localConfigPath) {
+  if (!fs.existsSync(localConfigPath)) {
+    return { dataDir: '', workspaceRoot: '' };
+  }
   try {
     const parsed = JSON.parse(fs.readFileSync(localConfigPath, 'utf8'));
-    return normalizePathInput(parsed?.dataDir);
+    return {
+      dataDir: normalizePathInput(parsed?.dataDir),
+      workspaceRoot: normalizePathInput(parsed?.workspaceRoot),
+    };
   } catch {
-    return '';
+    return { dataDir: '', workspaceRoot: '' };
   }
+}
+
+function resolveConfiguredWorkspaceRoot(defaultWorkspaceRoot, rawWorkspaceRoot) {
+  const cleaned = normalizePathInput(rawWorkspaceRoot);
+  if (!cleaned) {
+    return path.resolve(defaultWorkspaceRoot);
+  }
+  if (!path.isAbsolute(cleaned)) {
+    return path.resolve(defaultWorkspaceRoot);
+  }
+  return path.resolve(cleaned);
+}
+
+function sanitizeProjectOverridesForRead(rawOverrides) {
+  if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) {
+    return {};
+  }
+  const clean = {};
+  for (const [projectId, entry] of Object.entries(rawOverrides)) {
+    if (!PROJECT_ID_RE.test(projectId) || !entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    const normalized = {};
+    const customPath = normalizePathInput(entry.path);
+    const customRepoPath = normalizePathInput(entry.repoPath);
+    const notPresent = projectId !== 'allnota' && entry.notPresent === true;
+
+    if (customPath) normalized.path = customPath;
+    if (customRepoPath) normalized.repoPath = customRepoPath;
+    if (notPresent) normalized.notPresent = true;
+
+    if (Object.keys(normalized).length > 0) {
+      clean[projectId] = normalized;
+    }
+  }
+  return clean;
+}
+
+function validateProjectOverrides(rawOverrides, { appRoot, workspaceRoot } = {}) {
+  assertPlainObject(rawOverrides, 'projectOverrides');
+  const entries = Object.entries(rawOverrides);
+  if (entries.length > LIMITS.PROJECT_OVERRIDES_MAX_ENTRIES) {
+    throw createValidationError(`projectOverrides 条目数超出限制（最多 ${LIMITS.PROJECT_OVERRIDES_MAX_ENTRIES} 条）`);
+  }
+
+  const next = {};
+  for (const [projectId, rawEntry] of entries) {
+    if (!PROJECT_ID_RE.test(projectId) || projectId.length > 80) {
+      throw createValidationError(`projectOverrides 包含非法项目 ID: "${projectId}"`);
+    }
+    if (rawEntry === null || rawEntry === undefined) continue;
+    assertPlainObject(rawEntry, `projectOverrides.${projectId}`);
+
+    for (const key of Object.keys(rawEntry)) {
+      if (!ALLOWED_PROJECT_OVERRIDE_KEYS.has(key)) {
+        throw createValidationError(`projectOverrides.${projectId} 不支持未知字段: "${key}"`);
+      }
+    }
+
+    if (rawEntry.notPresent !== undefined && typeof rawEntry.notPresent !== 'boolean') {
+      throw createValidationError(`projectOverrides.${projectId}.notPresent 必须是布尔值`);
+    }
+    if (projectId === 'allnota' && rawEntry.notPresent === true) {
+      throw createValidationError('AllNota 工作台自身不能标记为本机无此项目 (notPresent)');
+    }
+
+    const validatedPath = rawEntry.path !== undefined
+      ? validateConfigurableDirectoryPath(rawEntry.path, `projectOverrides.${projectId}.path`, {
+        appRoot,
+        workspaceRoot,
+        allowAppRoot: projectId === 'allnota',
+      })
+      : '';
+
+    const validatedRepoPath = rawEntry.repoPath !== undefined
+      ? validateConfigurableDirectoryPath(rawEntry.repoPath, `projectOverrides.${projectId}.repoPath`, {
+        appRoot,
+        workspaceRoot,
+        allowAppRoot: projectId === 'allnota',
+      })
+      : '';
+
+    const normalized = {};
+    if (validatedPath) normalized.path = validatedPath;
+    if (validatedRepoPath) normalized.repoPath = validatedRepoPath;
+    if (rawEntry.notPresent === true) normalized.notPresent = true;
+
+    if (Object.keys(normalized).length > 0) {
+      next[projectId] = normalized;
+    }
+  }
+
+  return next;
 }
 
 function applyDataDirToContext(ctx, resolvedDataDir) {
@@ -207,25 +310,33 @@ export function migrateDataDirIfEmpty(sourceDir, targetDir, { templateDataDir, l
 
 export function createRuntimeContext(options = {}) {
   const appRoot = path.resolve(options.appRoot || DEFAULT_APP_ROOT);
-  const workspaceRoot = path.resolve(options.workspaceRoot || discoverWorkspaceRoot(appRoot));
+  const defaultWorkspaceRoot = path.resolve(discoverWorkspaceRoot(appRoot));
   const defaultDataDir = path.resolve(appRoot, 'data');
   const templateDataDir = path.resolve(options.templateDataDir || path.join(appRoot, 'data.example'));
   const logsDir = path.resolve(options.logsDir || path.join(appRoot, 'logs'));
   const localConfigPath = path.resolve(options.localConfigPath || path.join(appRoot, 'machine.local.json'));
 
+  const rawLocalFields = readLocalConfigRawFields(localConfigPath);
+  const pinnedWorkspaceRoot = Boolean(options.workspaceRoot);
+  const workspaceRoot = pinnedWorkspaceRoot
+    ? path.resolve(options.workspaceRoot)
+    : resolveConfiguredWorkspaceRoot(defaultWorkspaceRoot, rawLocalFields.workspaceRoot);
+
   const pinnedDataDir = Boolean(options.dataDir);
   const resolvedDataDir = pinnedDataDir
     ? path.resolve(options.dataDir)
-    : resolveConfiguredDataDir(appRoot, readRawDataDirFromLocalConfig(localConfigPath));
+    : resolveConfiguredDataDir(appRoot, rawLocalFields.dataDir);
 
   const ctx = {
     appRoot,
     workspaceRoot,
+    defaultWorkspaceRoot,
     defaultDataDir,
     templateDataDir,
     logsDir,
     localConfigPath,
     _pinnedDataDir: pinnedDataDir,
+    _pinnedWorkspaceRoot: pinnedWorkspaceRoot,
   };
   applyDataDirToContext(ctx, resolvedDataDir);
 
@@ -241,17 +352,28 @@ export function createRuntimeContext(options = {}) {
 }
 
 export function refreshRuntimeDataContext(ctx, { logger } = {}) {
-  if (!ctx || ctx._pinnedDataDir) return ctx;
-  const configured = readRawDataDirFromLocalConfig(ctx.localConfigPath);
-  const resolved = resolveConfiguredDataDir(ctx.appRoot, configured);
-  if (!pathsEqual(resolved, ctx.dataDir)) {
-    applyDataDirToContext(ctx, resolved);
-    logger?.info('runtime_data_dir_refreshed', { dataDir: ctx.dataDir, isExternal: ctx.isExternalDataDir });
+  if (!ctx) return ctx;
+  const rawLocalFields = readLocalConfigRawFields(ctx.localConfigPath);
+
+  if (!ctx._pinnedWorkspaceRoot) {
+    const nextWorkspaceRoot = resolveConfiguredWorkspaceRoot(ctx.defaultWorkspaceRoot, rawLocalFields.workspaceRoot);
+    if (!pathsEqual(nextWorkspaceRoot, ctx.workspaceRoot)) {
+      ctx.workspaceRoot = nextWorkspaceRoot;
+      logger?.info('runtime_workspace_root_refreshed', { workspaceRoot: ctx.workspaceRoot });
+    }
   }
-  try {
-    ensureDataDirInitialized(ctx, { logger });
-  } catch {
-    // 交给调用方在真实读写或自检时报错
+
+  if (!ctx._pinnedDataDir) {
+    const resolved = resolveConfiguredDataDir(ctx.appRoot, rawLocalFields.dataDir);
+    if (!pathsEqual(resolved, ctx.dataDir)) {
+      applyDataDirToContext(ctx, resolved);
+      logger?.info('runtime_data_dir_refreshed', { dataDir: ctx.dataDir, isExternal: ctx.isExternalDataDir });
+    }
+    try {
+      ensureDataDirInitialized(ctx, { logger });
+    } catch {
+      // 交给调用方在真实读写或自检时报错
+    }
   }
   return ctx;
 }
@@ -260,7 +382,9 @@ export function loadLocalConfig(ctx, { logger } = {}) {
   const defaults = {
     machineName: sanitizeMachineName(os.hostname()),
     dataDir: '',
+    workspaceRoot: '',
     academicRoot: '',
+    projectOverrides: {},
     port: 4390,
     logLevel: 'info',
   };
@@ -276,7 +400,9 @@ export function loadLocalConfig(ctx, { logger } = {}) {
     const config = {
       machineName: sanitizeMachineName(parsed.machineName),
       dataDir: normalizePathInput(parsed.dataDir),
+      workspaceRoot: normalizePathInput(parsed.workspaceRoot),
       academicRoot: normalizePathInput(parsed.academicRoot),
+      projectOverrides: sanitizeProjectOverridesForRead(parsed.projectOverrides),
       port: Number.isInteger(parsed.port) && parsed.port >= 1024 && parsed.port <= 65535 ? parsed.port : 4390,
       logLevel: ['debug', 'info', 'warn', 'error'].includes(parsed.logLevel) ? parsed.logLevel : 'info',
     };
@@ -301,10 +427,21 @@ export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
     ? validateExplicitMachineName(patch.machineName)
     : current.machineName;
 
+  const nextWorkspaceRootRaw = patch.workspaceRoot !== undefined
+    ? validateConfigurableDirectoryPath(patch.workspaceRoot, 'workspaceRoot', {
+      appRoot: ctx.appRoot,
+      allowWorkspaceRoot: true,
+    })
+    : current.workspaceRoot;
+
+  const nextEffectiveWorkspaceRoot = ctx._pinnedWorkspaceRoot
+    ? ctx.workspaceRoot
+    : resolveConfiguredWorkspaceRoot(ctx.defaultWorkspaceRoot, nextWorkspaceRootRaw);
+
   const nextDataDirRaw = patch.dataDir !== undefined
     ? validateConfigurableDirectoryPath(patch.dataDir, 'dataDir', {
       appRoot: ctx.appRoot,
-      workspaceRoot: ctx.workspaceRoot,
+      workspaceRoot: nextEffectiveWorkspaceRoot,
       allowDefaultAppDataDir: true,
     })
     : current.dataDir;
@@ -312,10 +449,17 @@ export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
   const nextAcademicRoot = patch.academicRoot !== undefined
     ? validateConfigurableDirectoryPath(patch.academicRoot, 'academicRoot', {
       appRoot: ctx.appRoot,
-      workspaceRoot: ctx.workspaceRoot,
+      workspaceRoot: nextEffectiveWorkspaceRoot,
       allowDefaultAppDataDir: false,
     })
     : current.academicRoot;
+
+  const nextProjectOverrides = patch.projectOverrides !== undefined
+    ? validateProjectOverrides(patch.projectOverrides, {
+      appRoot: ctx.appRoot,
+      workspaceRoot: nextEffectiveWorkspaceRoot,
+    })
+    : current.projectOverrides;
 
   const nextPort = patch.port !== undefined
     ? assertBoundedInteger(patch.port, 'port', { min: 1024, max: 65535 })
@@ -342,13 +486,18 @@ export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
   const next = {
     machineName: validatedMachineName,
     dataDir: nextDataDirRaw,
+    workspaceRoot: nextWorkspaceRootRaw,
     academicRoot: nextAcademicRoot,
+    projectOverrides: nextProjectOverrides,
     port: nextPort,
     logLevel: nextLogLevel,
   };
 
   atomicWriteJson(ctx.localConfigPath, next, { logger });
 
+  if (!ctx._pinnedWorkspaceRoot) {
+    ctx.workspaceRoot = nextEffectiveWorkspaceRoot;
+  }
   if (!ctx._pinnedDataDir) {
     applyDataDirToContext(ctx, nextEffectiveDataDir);
   }
@@ -356,12 +505,20 @@ export function saveLocalConfig(ctx, patch = {}, { logger } = {}) {
   logger?.info('local_config_saved', {
     machineName: next.machineName,
     hasCustomDataDir: Boolean(next.dataDir),
+    hasCustomWorkspaceRoot: Boolean(next.workspaceRoot),
     hasAcademicRoot: Boolean(next.academicRoot),
+    projectOverridesCount: Object.keys(next.projectOverrides).length,
     port: next.port,
     logLevel: next.logLevel,
     migrated: Boolean(migration?.migrated),
   });
-  return { ...next, effectiveDataDir: ctx.dataDir, isExternalDataDir: ctx.isExternalDataDir, migration };
+  return {
+    ...next,
+    effectiveWorkspaceRoot: ctx.workspaceRoot,
+    effectiveDataDir: ctx.dataDir,
+    isExternalDataDir: ctx.isExternalDataDir,
+    migration,
+  };
 }
 
 export function loadWorkspaceConfig(ctx) {
@@ -442,9 +599,30 @@ function resolveWorkspaceRelativePath(workspaceRoot, relPath, label) {
   return resolved;
 }
 
+export function getProjectOverride(localConfig, projectId) {
+  if (!localConfig || !localConfig.projectOverrides || typeof projectId !== 'string') return null;
+  const entry = localConfig.projectOverrides[projectId];
+  return entry && typeof entry === 'object' ? entry : null;
+}
+
+export function isProjectMarkedNotPresent(localConfig, projectId) {
+  if (projectId === 'allnota') return false;
+  return getProjectOverride(localConfig, projectId)?.notPresent === true;
+}
+
 export function resolveProjectPath(ctx, localConfig, project) {
+  const override = getProjectOverride(localConfig, project.id);
+  if (override?.notPresent === true && project.id !== 'allnota') {
+    return null;
+  }
+  if (override?.path && path.isAbsolute(override.path)) {
+    return path.resolve(override.path);
+  }
+  if (project.id === 'allnota') {
+    return path.resolve(ctx.appRoot);
+  }
   if (project.externalRootKey === 'academicRoot') {
-    return localConfig.academicRoot ? path.resolve(localConfig.academicRoot) : null;
+    return localConfig?.academicRoot ? path.resolve(localConfig.academicRoot) : null;
   }
   if (project.relativePath) {
     return resolveWorkspaceRelativePath(ctx.workspaceRoot, project.relativePath, 'relativePath');
@@ -452,10 +630,84 @@ export function resolveProjectPath(ctx, localConfig, project) {
   return null;
 }
 
-export function resolveRepoPath(ctx, project) {
+export function resolveRepoPath(ctx, project, localConfig = null) {
   if (!project.syncRepo) return null;
+  const cfg = localConfig || loadLocalConfig(ctx).config;
+  const override = getProjectOverride(cfg, project.id);
+  if (override?.notPresent === true && project.id !== 'allnota') {
+    return null;
+  }
+  if (override?.repoPath && path.isAbsolute(override.repoPath)) {
+    return path.resolve(override.repoPath);
+  }
+  if (override?.path && path.isAbsolute(override.path)) {
+    return path.resolve(override.path);
+  }
+  if (project.id === 'allnota') {
+    return path.resolve(ctx.appRoot);
+  }
   const rel = project.repoRelativePath || project.relativePath;
   return rel ? resolveWorkspaceRelativePath(ctx.workspaceRoot, rel, 'repoRelativePath') : null;
+}
+
+export function getProjectPathMeta(ctx, localConfig, project) {
+  const override = getProjectOverride(localConfig, project.id);
+  const localNotPresent = isProjectMarkedNotPresent(localConfig, project.id);
+  const resolvedPath = resolveProjectPath(ctx, localConfig, project);
+  const resolvedRepoPath = resolveRepoPath(ctx, project, localConfig);
+
+  let pathSource = 'none';
+  if (localNotPresent) {
+    pathSource = 'not_present';
+  } else if (override?.path && path.isAbsolute(override.path)) {
+    pathSource = 'override';
+  } else if (project.id === 'allnota') {
+    pathSource = 'appRoot';
+  } else if (project.externalRootKey === 'academicRoot') {
+    pathSource = resolvedPath ? 'academicRoot' : 'none';
+  } else if (resolvedPath) {
+    pathSource = 'workspace';
+  }
+
+  return {
+    resolvedPath,
+    resolvedRepoPath,
+    pathSource,
+    localNotPresent,
+    pathExists: resolvedPath ? fs.existsSync(resolvedPath) : false,
+    repoExists: resolvedRepoPath ? fs.existsSync(resolvedRepoPath) : false,
+  };
+}
+
+/**
+ * 收集本机受控的额外安全根目录（供 security.js / launcher.js / server.js 放行自定义路径的项目目录与仓库目录）。
+ */
+export function collectAllowedExtraRoots(ctx, localConfig) {
+  const roots = [];
+  const seen = new Set();
+  const pushRoot = (p) => {
+    if (typeof p !== 'string' || !p.trim() || !path.isAbsolute(p)) return;
+    const resolved = path.resolve(p);
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) return;
+    seen.add(key);
+    roots.push(resolved);
+  };
+
+  if (ctx?.appRoot) {
+    pushRoot(ctx.appRoot);
+  }
+
+  const overrides = localConfig?.projectOverrides;
+  if (overrides && typeof overrides === 'object') {
+    for (const [projectId, entry] of Object.entries(overrides)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (projectId !== 'allnota' && entry.notPresent === true) continue;
+      if (entry.path) pushRoot(entry.path);
+      if (entry.repoPath) pushRoot(entry.repoPath);
+    }
+  }
+  return roots;
 }
 
 /**

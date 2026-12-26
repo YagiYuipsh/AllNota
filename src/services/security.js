@@ -116,10 +116,16 @@ function assertNoBlockedSegmentsOrSensitiveFile(targetPath, rootPath, logger) {
 }
 
 /**
- * 严格校验目标路径是否位于允许的根目录下（工作区根目录、本机 academicRoot 或工作台数据目录 dataDir），
+ * 严格校验目标路径是否位于允许的根目录下（工作区根目录、本机 academicRoot、数据目录 dataDir 或本机自定义项目路径 extraRoots），
  * 同时校验词法路径与 realpathSync 物理落点，拦截软链逃逸以及 .git / .env / 私钥 / machine.local.json / logs 等敏感路径。
  */
-export function resolveAndValidateAllowedPath(targetPath, { workspaceRoot, academicRoot, dataDir, logger } = {}) {
+export function resolveAndValidateAllowedPath(targetPath, {
+  workspaceRoot,
+  academicRoot,
+  dataDir,
+  extraRoots = [],
+  logger,
+} = {}) {
   if (typeof targetPath !== 'string' || !targetPath.trim()) {
     const err = new Error('路径参数不能为空');
     err.code = 'INVALID_PATH';
@@ -137,11 +143,18 @@ export function resolveAndValidateAllowedPath(targetPath, { workspaceRoot, acade
   if (workspaceRoot) allowedRoots.push(path.resolve(workspaceRoot));
   if (academicRoot && academicRoot.trim()) allowedRoots.push(path.resolve(academicRoot));
   if (dataDir && dataDir.trim()) allowedRoots.push(path.resolve(dataDir));
+  if (Array.isArray(extraRoots)) {
+    for (const extra of extraRoots) {
+      if (typeof extra === 'string' && extra.trim() && path.isAbsolute(extra)) {
+        allowedRoots.push(path.resolve(extra));
+      }
+    }
+  }
 
   const matchedRoot = allowedRoots.find((root) => isWithinRoot(resolved, root));
   if (!matchedRoot) {
     logger?.warn('security_path_outside_roots', { targetPath: resolved });
-    const err = new Error('目标路径超出工作区、学习资料或数据目录允许范围');
+    const err = new Error('目标路径超出工作区、学习资料、数据目录或本机配置项目允许范围');
     err.code = 'PATH_FORBIDDEN';
     throw err;
   }

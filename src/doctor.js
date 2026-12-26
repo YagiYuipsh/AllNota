@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   createRuntimeContext,
+  getProjectPathMeta,
   loadLocalConfig,
   loadWorkspaceConfig,
   UNSORTED_BUCKET,
@@ -83,22 +84,25 @@ export async function runDoctor(options = {}) {
   });
 
   // 2. 工作区根目录
+  const localRes = loadLocalConfig(ctx);
+  const wsModeLabel = localRes.config.workspaceRoot ? '本机自定义' : '自动推导';
+  const wsExists = fs.existsSync(ctx.workspaceRoot);
   const agentsExists = fs.existsSync(path.join(ctx.workspaceRoot, 'AGENTS.md'));
   checks.push({
     name: 'workspace_root',
-    status: agentsExists ? 'ok' : 'warn',
-    message: `${ctx.workspaceRoot}${agentsExists ? '（已识别 AGENTS.md）' : '（未找到 AGENTS.md）'}`,
+    status: wsExists && (agentsExists || Boolean(localRes.config.workspaceRoot)) ? 'ok' : 'warn',
+    message: `${ctx.workspaceRoot} [${wsModeLabel}]${!wsExists ? '（目录不存在）' : agentsExists ? '（已识别 AGENTS.md）' : ''}`,
   });
 
   // 3. machine.local.json
-  const localRes = loadLocalConfig(ctx);
+  const overrideCount = Object.keys(localRes.config.projectOverrides || {}).length;
   checks.push({
     name: 'local_config',
     status: localRes.exists && localRes.valid ? 'ok' : 'warn',
     message: !localRes.exists
       ? `缺少 machine.local.json（将使用默认设备名 ${localRes.config.machineName}）`
       : localRes.valid
-        ? `machineName=${localRes.config.machineName}, dataDir=${ctx.isExternalDataDir ? 'external' : 'local'}, port=${localRes.config.port}, logLevel=${localRes.config.logLevel}`
+        ? `machineName=${localRes.config.machineName}, dataDir=${ctx.isExternalDataDir ? 'external' : 'local'}, projectOverrides=${overrideCount}, port=${localRes.config.port}, logLevel=${localRes.config.logLevel}`
         : `machine.local.json 格式错误：${localRes.error}`,
   });
 
@@ -123,6 +127,24 @@ export async function runDoctor(options = {}) {
       name: 'workspace_config',
       status: 'ok',
       message: `已加载 ${workspace.projects.length} 个合法项目 ID`,
+    });
+
+    const missingOverrides = [];
+    let notPresentTotal = 0;
+    for (const proj of workspace.projects) {
+      const meta = getProjectPathMeta(ctx, localRes.config, proj);
+      if (meta.localNotPresent) {
+        notPresentTotal += 1;
+      } else if (meta.pathSource === 'override' && !meta.pathExists) {
+        missingOverrides.push(`${proj.id} (${meta.resolvedPath})`);
+      }
+    }
+    checks.push({
+      name: 'project_paths',
+      status: missingOverrides.length === 0 ? 'ok' : 'warn',
+      message: missingOverrides.length > 0
+        ? `本机自定义路径不存在：${missingOverrides.join(', ')}`
+        : `本机覆写 ${overrideCount} 项（其中标记本机无此项目 ${notPresentTotal} 项）`,
     });
 
     const buckets = [...workspace.projects.map((p) => p.id), UNSORTED_BUCKET];
