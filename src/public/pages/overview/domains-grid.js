@@ -4,6 +4,7 @@ import { navigateToTab, state } from '../../js/core/state.js';
 import { openPathInExplorer } from '../../js/core/ui.js';
 import { openDocPreviewModal } from '../../js/modals/doc-preview-modal.js';
 import { openProjectHandoffModal } from '../../js/modals/handoff-modal.js';
+import { openCreateProjectModal, openEditProjectModal } from '../../js/modals/project-modal.js';
 
 export function renderDomainsGrid() {
   if (!state.bootstrap) return;
@@ -80,6 +81,7 @@ export function renderDomainsGrid() {
             ${proj.id === 'study-courses' ? '<button class="btn btn-xs btn-primary" data-jump-academic="1">📚 展开课程目录</button>' : ''}
             ${!redacted ? `<button class="btn btn-xs" data-handoff-modal="${escapeHtml(proj.id)}">📝 交接详情</button>` : ''}
             ${docsBtns}
+            ${!redacted ? `<button class="btn btn-xs btn-ghost" data-edit-proj="${escapeHtml(proj.id)}" title="编辑项目名称、路径、远端仓库地址与文档">✏️ 编辑</button>` : ''}
             ${toggleStatusBtn}
           </div>
         </div>
@@ -112,6 +114,9 @@ export function renderDomainsGrid() {
   container.querySelectorAll('[data-toggle-status]').forEach((btn) => {
     btn.onclick = () => toggleProjectStatus(btn.dataset.project, btn.dataset.toggleStatus);
   });
+  container.querySelectorAll('[data-edit-proj]').forEach((btn) => {
+    btn.onclick = () => openEditProjectModal(btn.dataset.editProj);
+  });
 }
 
 export function bindDomainsGridEvents() {
@@ -119,4 +124,8 @@ export function bindDomainsGridEvents() {
     state.hidePausedCards = e.target.checked;
     renderDomainsGrid();
   };
+  const addBtn = document.getElementById('btn-add-project');
+  if (addBtn) {
+    addBtn.onclick = () => openCreateProjectModal();
+  }
 }

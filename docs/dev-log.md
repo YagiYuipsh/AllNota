@@ -6,6 +6,20 @@
 
 ---
 
+## DEV-008 · 2026-12-27 · 项目新增与编辑管理（Web 看板、HTTP API 与 MCP 工具，支持可选 `repoUrl`）
+
+- **开发代号**：`DEV-008`
+- **关联分支**：`feat/DEV-008-project-crud`
+- **需求背景**：此前新增或修改项目只能手工编辑 `dataDir/workspace.json`，无法在 Web 看板或 Agent 对话中直接登记新项目，也缺少 `repoUrl` 字段记录代码仓地址供跨设备同步参考。
+- **核心改动**：
+  1. `src/services/config.js` & `src/services/validator.js`：新增 `createProject`、`updateProject` 与 `listProjectsWithLocalMeta`，严格校验项目 ID、领域归属、相对路径防越界、安全 Git 远端地址 `repoUrl` 与文档列表，原子写回共享 `workspace.json`（由云盘自动同步至其他设备），同时保护 `allnota` 与 `study-courses` 的核心约束。
+  2. `src/server.js`：新增 `POST /api/projects` 与 `PATCH /api/projects` 接口，变更后自动刷新 Git 扫描缓存。
+  3. `src/mcp-server.js`：新增第 9 个 MCP 工具 `allnota_manage_projects`（支持 `list / create / update`，`list` 默认脱敏、`update` 编辑隐私项目强制要求 `allowPrivate: true`），新增项目后无需重启进程即可在所有工具的动态 `projectId` 枚举中即时生效。
+  4. `src/public/js/modals/project-modal.js`、`src/public/pages/overview/{index,domains-grid}.js`、`src/services/git-scanner.js` & `src/public/pages/sync/index.js`：在领域全景栏新增「+ 新增项目」与卡片「✏️ 编辑」入口，支持通过系统文件夹选择窗口一键绑定本机绝对路径至 `machine.local.json`；同步中心自动透传展示 `repoUrl` 并支持一键复制克隆地址。
+  5. `tests/projects-crud.test.js` & `tests/mcp.test.js`：新增项目增改、校验拦截、HTTP 接口与 MCP 端到端单元测试。
+
+---
+
 ## DEV-007 · 2026-12-26 · 本机专属工作区根目录与按项目路径映射（`machine.local.json`）
 
 - **开发代号**：`DEV-007`

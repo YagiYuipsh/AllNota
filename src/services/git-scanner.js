@@ -102,6 +102,7 @@ export function getManagedRepos(ctx, { includePaused = false } = {}) {
       priority: proj.syncPriority || 99,
       isAllNotaSelf: proj.id === 'allnota',
       repoPath,
+      repoUrl: proj.repoUrl || null,
     });
   }
 

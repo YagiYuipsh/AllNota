@@ -7,6 +7,7 @@ import { getAcademicOverview, listAcademicDirectory, saveCourseMeta } from './se
 import {
   assertValidProjectId,
   collectAllowedExtraRoots,
+  createProject,
   createRuntimeContext,
   getProjectPathMeta,
   loadLocalConfig,
@@ -14,6 +15,7 @@ import {
   refreshRuntimeDataContext,
   resolveProjectPath,
   saveLocalConfig,
+  updateProject,
   updateProjectStatus,
 } from './services/config.js';
 import {
@@ -336,6 +338,22 @@ export function createAppServer(options = {}) {
           suspectedDuplicates,
           inbox: inboxRes.items,
         });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/projects') {
+        const body = await readJsonBody(req);
+        const created = createProject(ctx, body, { logger });
+        clearGitStatusCache();
+        sendJson(res, 200, { ok: true, project: created });
+        return;
+      }
+
+      if (method === 'PATCH' && pathname === '/api/projects') {
+        const body = await readJsonBody(req);
+        const updated = updateProject(ctx, body, { logger });
+        clearGitStatusCache(updated.id);
+        sendJson(res, 200, { ok: true, project: updated });
         return;
       }
 

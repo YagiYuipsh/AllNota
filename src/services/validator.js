@@ -20,6 +20,12 @@ export const LIMITS = Object.freeze({
   CONFIG_PATH_MAX_LEN: 300,
   MACHINE_NAME_MAX_LEN: 64,
   PROJECT_OVERRIDES_MAX_ENTRIES: 100,
+  PROJECT_ID_MAX_LEN: 60,
+  PROJECT_NAME_MAX_LEN: 80,
+  PROJECT_REL_PATH_MAX_LEN: 260,
+  PROJECT_REPO_URL_MAX_LEN: 500,
+  PROJECT_DOCS_MAX_ITEMS: 20,
+  PROJECT_DOC_PATH_MAX_LEN: 200,
   MCP_MAX_LINE_BYTES: 256 * 1024,
 });
 
@@ -287,6 +293,80 @@ export function validateConfigurableDirectoryPath(rawPath, fieldName, {
   }
 
   return cleaned;
+}
+
+const SCP_GIT_URL_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/@~-]+$/;
+
+/**
+ * 校验工作区相对子路径（用于 workspace.json 的 relativePath / repoRelativePath / docs）：
+ * - 禁止绝对路径、盘符、UNC、控制字符及 .. 越界段
+ * - 统一转换为 POSIX 斜杠 `/` 便于双机共享
+ */
+export function validateWorkspaceRelativeSubpath(raw, fieldName, maxLen = LIMITS.PROJECT_REL_PATH_MAX_LEN) {
+  if (raw === undefined) return undefined;
+  if (raw === null) return '';
+  if (typeof raw !== 'string') {
+    throw createValidationError(`${fieldName} 必须是字符串`);
+  }
+  if (raw.includes('\0')) {
+    throw createValidationError(`${fieldName} 包含非法空字节`);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > maxLen) {
+    throw createValidationError(`${fieldName} 长度超出限制（最多 ${maxLen} 字符）`);
+  }
+  if (/[<>|?*\x00-\x1f]/.test(trimmed)) {
+    throw createValidationError(`${fieldName} 包含非法路径字符`);
+  }
+  if (/^[A-Za-z]:/.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('\\')) {
+    throw createValidationError(`${fieldName} 必须是相对路径，不能以盘符或斜杠开头`);
+  }
+  const normalized = trimmed.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!normalized) return '';
+  const segments = normalized.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw createValidationError(`${fieldName} 禁止包含 "." 或 ".." 越界路径段`);
+    }
+  }
+  return normalized;
+}
+
+/**
+ * 校验可选 Git 仓库远端地址（仅允许 http/https/ssh URL 或标准 git@host:owner/repo.git，禁止空白与 Shell 注入字符）。
+ */
+export function validateGitRepoUrl(raw, fieldName = 'repoUrl') {
+  if (raw === undefined) return undefined;
+  if (raw === null) return '';
+  if (typeof raw !== 'string') {
+    throw createValidationError(`${fieldName} 必须是字符串`);
+  }
+  if (raw.includes('\0')) {
+    throw createValidationError(`${fieldName} 包含非法空字节`);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > LIMITS.PROJECT_REPO_URL_MAX_LEN) {
+    throw createValidationError(`${fieldName} 长度超出限制（最多 ${LIMITS.PROJECT_REPO_URL_MAX_LEN} 字符）`);
+  }
+  if (/[\s`$;|&><"'\x00-\x1f]/.test(trimmed)) {
+    throw createValidationError(`${fieldName} 包含空白或非法特殊字符`);
+  }
+  if (SCP_GIT_URL_RE.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!['https:', 'http:', 'ssh:'].includes(parsed.protocol) || !parsed.hostname) {
+      throw new Error('unsupported protocol');
+    }
+    return trimmed;
+  } catch {
+    throw createValidationError(
+      `${fieldName} 必须是合法的 Git 地址（支持 https://...、ssh://... 或 git@host:owner/repo.git）`,
+    );
+  }
 }
 
 function checkSchemaValueType(value, propSchema, fieldName) {
