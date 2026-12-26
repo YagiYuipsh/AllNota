@@ -2,6 +2,7 @@ import { apiRequest, escapeHtml, formatShortTime } from '../../js/api.js';
 import { loadGitStatus, toggleProjectStatus } from '../../js/core/actions.js';
 import { state, subscribeState } from '../../js/core/state.js';
 import { openPathInExplorer, showToast } from '../../js/core/ui.js';
+import { openSettingsModal } from '../../js/modals/settings-modal.js';
 
 const SYNC_TEMPLATE = `
   <div class="panel">
@@ -37,14 +38,18 @@ export function renderSyncPage() {
   }
 
   const pausedCount = state.gitStatus.summary?.pausedCount || 0;
+  const notPresentCount = state.gitStatus.summary?.notPresentCount || 0;
   const subEl = document.getElementById('sync-subtitle');
   const isExternalData = Boolean(state.bootstrap?.machine?.isExternalDataDir);
   if (subEl) {
     const dataHint = isExternalData
       ? '个人数据由外部云盘目录自动同步'
       : '个人数据存本机不入 Git，可在「⚙ 设置」接入 Google Drive';
-    subEl.textContent = pausedCount > 0
-      ? `已自动忽略 ${pausedCount} 个暂停项目仓库的提醒与拉取（${dataHint}）`
+    const skipParts = [];
+    if (notPresentCount > 0) skipParts.push(`已跳过 ${notPresentCount} 个本机无此项目`);
+    if (pausedCount > 0) skipParts.push(`已忽略 ${pausedCount} 个暂停项目`);
+    subEl.textContent = skipParts.length > 0
+      ? `${skipParts.join(' · ')}（${dataHint}）`
       : `当前所有纳管代码仓均为 active（${dataHint}）`;
   }
 
@@ -63,10 +68,17 @@ export function renderSyncPage() {
       return `
         <div class="repo-card">
           <div class="repo-top">
-            <strong>${escapeHtml(r.name)}</strong>
-            <span class="badge badge-danger">${escapeHtml(r.error || '不可用')}</span>
+            <div>
+              <div class="record-title-row">
+                <strong>${escapeHtml(r.name)}</strong>
+                <span class="badge badge-danger">${escapeHtml(r.error || '不可用')}</span>
+              </div>
+              <div class="record-meta" style="margin-top:3px;">${escapeHtml(r.repoPath)}</div>
+            </div>
+            <div class="row-actions">
+              <button class="btn btn-xs" data-open-settings="1">⚙ 配置本机路径 / 标记无此项目</button>
+            </div>
           </div>
-          <div class="record-meta">${escapeHtml(r.repoPath)}</div>
         </div>
       `;
     }
@@ -154,6 +166,9 @@ export function renderSyncPage() {
   });
   listEl.querySelectorAll('[data-resume-repo]').forEach((btn) => {
     btn.onclick = () => toggleProjectStatus(btn.dataset.resumeRepo, 'active');
+  });
+  listEl.querySelectorAll('[data-open-settings]').forEach((btn) => {
+    btn.onclick = () => openSettingsModal();
   });
 }
 

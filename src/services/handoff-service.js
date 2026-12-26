@@ -90,7 +90,7 @@ export function saveHandoff(ctx, params, { logger } = {}) {
   }
 
   const recordId = generateRecordId(localConfig.machineName, now);
-  const repoPath = resolveRepoPath(ctx, project);
+  const repoPath = resolveRepoPath(ctx, project, localConfig);
   const gitHead = getRepoHeadShort(repoPath);
 
   const record = {

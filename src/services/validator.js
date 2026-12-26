@@ -19,6 +19,7 @@ export const LIMITS = Object.freeze({
   COURSE_LINK_URL_MAX: 1000,
   CONFIG_PATH_MAX_LEN: 300,
   MACHINE_NAME_MAX_LEN: 64,
+  PROJECT_OVERRIDES_MAX_ENTRIES: 100,
   MCP_MAX_LINE_BYTES: 256 * 1024,
 });
 
@@ -210,6 +211,8 @@ export function validateConfigurableDirectoryPath(rawPath, fieldName, {
   appRoot,
   workspaceRoot,
   allowDefaultAppDataDir = false,
+  allowWorkspaceRoot = false,
+  allowAppRoot = false,
 } = {}) {
   if (rawPath === undefined || rawPath === null) return undefined;
   if (typeof rawPath !== 'string') {
@@ -266,12 +269,13 @@ export function validateConfigurableDirectoryPath(rawPath, fieldName, {
   if (appRoot) {
     const defaultDataDir = path.resolve(appRoot, 'data');
     const isDefaultData = allowDefaultAppDataDir && pathsSame(resolved, defaultDataDir);
-    if (!isDefaultData && isWithinRoot(resolved, appRoot)) {
+    const isSelfAppRoot = allowAppRoot && pathsSame(resolved, appRoot);
+    if (!isDefaultData && !isSelfAppRoot && isWithinRoot(resolved, appRoot)) {
       throw createValidationError(`${fieldName} 禁止指向 AllNota 代码仓库目录内部`);
     }
   }
 
-  if (workspaceRoot && pathsSame(resolved, workspaceRoot)) {
+  if (!allowWorkspaceRoot && workspaceRoot && pathsSame(resolved, workspaceRoot)) {
     throw createValidationError(`${fieldName} 不能直接设为整个多项目工作区根目录`);
   }
 

@@ -6,7 +6,9 @@ import { runDoctor } from './doctor.js';
 import { getAcademicOverview, listAcademicDirectory, saveCourseMeta } from './services/academic-tree.js';
 import {
   assertValidProjectId,
+  collectAllowedExtraRoots,
   createRuntimeContext,
+  getProjectPathMeta,
   loadLocalConfig,
   loadWorkspaceConfig,
   refreshRuntimeDataContext,
@@ -183,6 +185,7 @@ function readProjectDocPreview(ctx, { projectId, docPath, allowPrivate = false }
   const resolvedDoc = resolveAndValidateAllowedPath(path.join(projectDir, cleanDoc), {
     workspaceRoot: ctx.workspaceRoot,
     academicRoot: localConfig.academicRoot,
+    extraRoots: collectAllowedExtraRoots(ctx, localConfig),
     logger,
   });
 
@@ -305,22 +308,23 @@ export function createAppServer(options = {}) {
         const suspectedDuplicates = findSuspectedDeadlineDuplicates(deadlinesRes.deadlines);
 
         const enrichedProjects = workspace.projects.map((p) => {
-          const absPath = resolveProjectPath(ctx, localRes.config, p);
+          const pathMeta = getProjectPathMeta(ctx, localRes.config, p);
           return {
             ...p,
-            resolvedPath: absPath,
-            pathExists: absPath ? fs.existsSync(absPath) : false,
+            ...pathMeta,
           };
         });
 
         sendJson(res, 200, {
           machine: {
             ...localRes.config,
+            workspaceRootConfigured: localRes.config.workspaceRoot,
+            workspaceRoot: ctx.workspaceRoot,
+            defaultWorkspaceRoot: ctx.defaultWorkspaceRoot,
             effectiveDataDir: ctx.dataDir,
             defaultDataDir: ctx.defaultDataDir,
             isExternalDataDir: ctx.isExternalDataDir,
             configExists: localRes.exists,
-            workspaceRoot: ctx.workspaceRoot,
           },
           workspace: {
             domains: workspace.domains,
@@ -528,6 +532,7 @@ export function createAppServer(options = {}) {
           workspaceRoot: ctx.workspaceRoot,
           academicRoot: localConfig.academicRoot,
           dataDir: ctx.dataDir,
+          extraRoots: collectAllowedExtraRoots(ctx, localConfig),
           logger,
           ...(execExplorerImpl ? { execImpl: execExplorerImpl } : {}),
         });

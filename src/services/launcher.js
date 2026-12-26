@@ -26,6 +26,7 @@ export async function openInExplorer(targetPath, {
   workspaceRoot,
   academicRoot,
   dataDir,
+  extraRoots = [],
   logger,
   execImpl = defaultExecExplorer,
 } = {}) {
@@ -33,6 +34,7 @@ export async function openInExplorer(targetPath, {
     workspaceRoot,
     academicRoot,
     dataDir,
+    extraRoots,
     logger,
   });
 

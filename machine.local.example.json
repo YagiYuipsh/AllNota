@@ -1,7 +1,9 @@
 {
   "machineName": "DesktopPC",
   "dataDir": "",
+  "workspaceRoot": "",
   "academicRoot": "D:\\Study",
+  "projectOverrides": {},
   "port": 4390,
   "logLevel": "info"
 }
