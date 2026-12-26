@@ -25,7 +25,7 @@ import {
   syncAllNotaData,
 } from './services/git-scanner.js';
 import { getHandoff, getOverview, saveHandoff } from './services/handoff-service.js';
-import { openInExplorer } from './services/launcher.js';
+import { openInExplorer, pickDirectoryDialog } from './services/launcher.js';
 import { createLogger } from './services/logger.js';
 import {
   addDeadline,
@@ -237,6 +237,7 @@ export function createAppServer(options = {}) {
   });
   const sessionToken = options.sessionToken || generateSessionToken();
   const execExplorerImpl = options.execExplorerImpl;
+  const pickDirectoryImpl = options.pickDirectoryImpl;
 
   let boundPort = options.port ?? initialLocal.config.port;
 
@@ -535,6 +536,18 @@ export function createAppServer(options = {}) {
           extraRoots: collectAllowedExtraRoots(ctx, localConfig),
           logger,
           ...(execExplorerImpl ? { execImpl: execExplorerImpl } : {}),
+        });
+        sendJson(res, 200, data);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/pick-directory') {
+        const body = await readJsonBody(req);
+        const data = await pickDirectoryDialog({
+          title: body.title,
+          initialDir: body.initialDir,
+          logger,
+          ...(pickDirectoryImpl ? { pickerImpl: pickDirectoryImpl } : {}),
         });
         sendJson(res, 200, data);
         return;

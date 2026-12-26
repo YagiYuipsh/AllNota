@@ -836,6 +836,23 @@ textarea:focus {
   margin-top: 2px;
 }
 
+.input-with-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.input-with-picker > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-pick-dir {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .code-preview {
   background: var(--bg-input);
   border: 1px solid var(--border);
