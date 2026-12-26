@@ -7,10 +7,14 @@ import { atomicWriteJson } from './store.js';
 import {
   assertBoundedInteger,
   assertEnum,
+  assertNonEmptyString,
   assertPlainObject,
+  assertStringArray,
   createValidationError,
   LIMITS,
   validateConfigurableDirectoryPath,
+  validateGitRepoUrl,
+  validateWorkspaceRelativeSubpath,
 } from './validator.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -31,6 +35,34 @@ const ALLOWED_LOCAL_CONFIG_KEYS = new Set([
 
 const ALLOWED_PROJECT_OVERRIDE_KEYS = new Set(['path', 'repoPath', 'notPresent']);
 const PROJECT_ID_RE = /^[a-z0-9_-]+$/i;
+const NEW_PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{1,59}$/;
+const ALLOWED_PROJECT_CREATE_KEYS = new Set([
+  'id',
+  'name',
+  'domain',
+  'status',
+  'isPrivate',
+  'relativePath',
+  'repoRelativePath',
+  'syncRepo',
+  'syncPriority',
+  'repoUrl',
+  'docs',
+]);
+const ALLOWED_PROJECT_UPDATE_KEYS = new Set([
+  'id',
+  'projectId',
+  'name',
+  'domain',
+  'status',
+  'isPrivate',
+  'relativePath',
+  'repoRelativePath',
+  'syncRepo',
+  'syncPriority',
+  'repoUrl',
+  'docs',
+]);
 
 function normalizePathInput(rawPath) {
   if (typeof rawPath !== 'string') return '';
@@ -765,5 +797,288 @@ export function updateProjectStatus(ctx, params, { logger } = {}) {
     name: target.name,
     previousStatus,
     status: normalized,
+  };
+}
+
+function validateProjectDocs(rawDocs) {
+  if (rawDocs === undefined) return undefined;
+  const arr = assertStringArray(rawDocs, 'docs', {
+    maxItems: LIMITS.PROJECT_DOCS_MAX_ITEMS,
+    maxItemLen: LIMITS.PROJECT_DOC_PATH_MAX_LEN,
+  });
+  const deduped = [];
+  const seen = new Set();
+  for (const doc of arr) {
+    const clean = validateWorkspaceRelativeSubpath(doc, 'docs', LIMITS.PROJECT_DOC_PATH_MAX_LEN);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(clean);
+  }
+  return deduped;
+}
+
+function readRawWorkspaceForWrite(ctx) {
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(ctx.workspaceConfigPath, 'utf8'));
+  } catch (err) {
+    const wrapped = new Error(`workspace.json 读取或解析失败: ${err.message}`);
+    wrapped.code = 'INVALID_WORKSPACE_CONFIG';
+    throw wrapped;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    const err = new Error('workspace.json 根节点必须是对象');
+    err.code = 'INVALID_WORKSPACE_CONFIG';
+    throw err;
+  }
+  if (!Array.isArray(raw.domains)) raw.domains = [];
+  if (!Array.isArray(raw.projects)) raw.projects = [];
+  return raw;
+}
+
+/**
+ * 新增项目并原子写回共享 workspace.json（由云盘自动同步到其他设备）。
+ */
+export function createProject(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '新增项目参数');
+  for (const key of Object.keys(params)) {
+    if (!ALLOWED_PROJECT_CREATE_KEYS.has(key)) {
+      throw createValidationError(`新增项目不支持未知字段: "${key}"`);
+    }
+  }
+
+  const raw = readRawWorkspaceForWrite(ctx);
+  const validDomains = raw.domains.map((d) => d.id).filter(Boolean);
+
+  const id = assertNonEmptyString(params.id, 'id', LIMITS.PROJECT_ID_MAX_LEN).toLowerCase();
+  if (!NEW_PROJECT_ID_RE.test(id)) {
+    throw createValidationError('项目 ID 仅允许小写字母、数字、短横线或下划线（长度 2~60，且以字母或数字开头）');
+  }
+  if (id === UNSORTED_BUCKET || id.startsWith('_')) {
+    throw createValidationError(`项目 ID "${id}" 为系统保留名称`);
+  }
+  if (raw.projects.some((p) => String(p.id).toLowerCase() === id)) {
+    throw createValidationError(`项目 ID "${id}" 已存在`, 'DUPLICATE_PROJECT_ID');
+  }
+
+  const name = assertNonEmptyString(params.name, 'name', LIMITS.PROJECT_NAME_MAX_LEN);
+  const domain = assertEnum(params.domain, 'domain', validDomains);
+
+  const status = params.status !== undefined
+    ? assertEnum(params.status, 'status', ['active', 'paused'])
+    : 'active';
+
+  if (params.isPrivate !== undefined && typeof params.isPrivate !== 'boolean') {
+    throw createValidationError('isPrivate 必须是布尔值');
+  }
+  const isPrivate = params.isPrivate === true;
+
+  if (params.syncRepo !== undefined && typeof params.syncRepo !== 'boolean') {
+    throw createValidationError('syncRepo 必须是布尔值');
+  }
+  const syncRepo = params.syncRepo === true;
+
+  const relativePath = validateWorkspaceRelativeSubpath(params.relativePath, 'relativePath') || '';
+  const repoRelativePath = validateWorkspaceRelativeSubpath(params.repoRelativePath, 'repoRelativePath') || '';
+  const repoUrl = validateGitRepoUrl(params.repoUrl, 'repoUrl') || '';
+  const docs = validateProjectDocs(params.docs) ?? [];
+
+  let syncPriority;
+  if (params.syncPriority !== undefined) {
+    syncPriority = assertBoundedInteger(params.syncPriority, 'syncPriority', { min: 1, max: 99 });
+  } else if (syncRepo) {
+    const maxPrio = raw.projects.reduce((max, p) => (Number.isInteger(p.syncPriority) ? Math.max(max, p.syncPriority) : max), 1);
+    syncPriority = Math.min(99, maxPrio + 1);
+  }
+
+  const entry = {
+    id,
+    name,
+    domain,
+    status,
+    isPrivate,
+    ...(relativePath ? { relativePath } : {}),
+    ...(repoRelativePath ? { repoRelativePath } : {}),
+    syncRepo,
+    ...(syncPriority !== undefined ? { syncPriority } : {}),
+    ...(repoUrl ? { repoUrl } : {}),
+    docs,
+    links: [],
+  };
+
+  raw.projects.push(entry);
+  atomicWriteJson(ctx.workspaceConfigPath, raw, { logger });
+
+  logger?.info('project_created', {
+    projectId: entry.id,
+    domain: entry.domain,
+    syncRepo: entry.syncRepo,
+    hasRepoUrl: Boolean(entry.repoUrl),
+    isPrivate: entry.isPrivate,
+  });
+
+  return entry;
+}
+
+/**
+ * 编辑已有项目元数据并原子写回共享 workspace.json（保持 allnota 与 study-courses 核心不变量）。
+ */
+export function updateProject(ctx, params, { logger } = {}) {
+  assertPlainObject(params, '编辑项目参数');
+  for (const key of Object.keys(params)) {
+    if (!ALLOWED_PROJECT_UPDATE_KEYS.has(key)) {
+      throw createValidationError(`编辑项目不支持未知字段: "${key}"`);
+    }
+  }
+
+  const targetId = params.projectId ?? params.id;
+  if (typeof targetId !== 'string' || !targetId.trim()) {
+    throw createValidationError('缺少必填参数 projectId');
+  }
+
+  const raw = readRawWorkspaceForWrite(ctx);
+  const validDomains = raw.domains.map((d) => d.id).filter(Boolean);
+  const target = raw.projects.find((p) => p.id === targetId);
+  if (!target) {
+    const validIds = raw.projects.map((p) => p.id);
+    const err = new Error(`无效的 projectId: "${targetId}"。合法 ID 为: [${validIds.join(', ')}]`);
+    err.code = 'INVALID_PROJECT_ID';
+    err.validProjectIds = validIds;
+    throw err;
+  }
+
+  if (params.name !== undefined) {
+    target.name = assertNonEmptyString(params.name, 'name', LIMITS.PROJECT_NAME_MAX_LEN);
+  }
+  if (params.domain !== undefined) {
+    target.domain = assertEnum(params.domain, 'domain', validDomains);
+  }
+  if (params.status !== undefined) {
+    const nextStatus = assertEnum(params.status, 'status', ['active', 'paused']);
+    if (target.id === 'allnota' && nextStatus === 'paused') {
+      throw createValidationError('AllNota 工作台自身必须保持 active，以确保工作台数据同步正常');
+    }
+    target.status = nextStatus;
+  }
+  if (params.isPrivate !== undefined) {
+    if (typeof params.isPrivate !== 'boolean') {
+      throw createValidationError('isPrivate 必须是布尔值');
+    }
+    if (target.id === 'allnota' && params.isPrivate === true) {
+      throw createValidationError('AllNota 工作台自身不能设为隐私项目');
+    }
+    target.isPrivate = params.isPrivate;
+  }
+  if (params.syncRepo !== undefined) {
+    if (typeof params.syncRepo !== 'boolean') {
+      throw createValidationError('syncRepo 必须是布尔值');
+    }
+    if (target.id === 'allnota' && params.syncRepo === false) {
+      throw createValidationError('AllNota 工作台自身必须保持 syncRepo=true');
+    }
+    target.syncRepo = params.syncRepo;
+  }
+  if (params.syncPriority !== undefined) {
+    target.syncPriority = assertBoundedInteger(params.syncPriority, 'syncPriority', { min: 1, max: 99 });
+  }
+  if (params.relativePath !== undefined) {
+    const nextRel = validateWorkspaceRelativeSubpath(params.relativePath, 'relativePath');
+    if (nextRel) {
+      target.relativePath = nextRel;
+    } else {
+      delete target.relativePath;
+    }
+  }
+  if (params.repoRelativePath !== undefined) {
+    const nextRepoRel = validateWorkspaceRelativeSubpath(params.repoRelativePath, 'repoRelativePath');
+    if (nextRepoRel) {
+      target.repoRelativePath = nextRepoRel;
+    } else {
+      delete target.repoRelativePath;
+    }
+  }
+  if (params.repoUrl !== undefined) {
+    const nextUrl = validateGitRepoUrl(params.repoUrl, 'repoUrl');
+    if (nextUrl) {
+      target.repoUrl = nextUrl;
+    } else {
+      delete target.repoUrl;
+    }
+  }
+  if (params.docs !== undefined) {
+    target.docs = validateProjectDocs(params.docs);
+  }
+
+  atomicWriteJson(ctx.workspaceConfigPath, raw, { logger });
+
+  logger?.info('project_updated', {
+    projectId: target.id,
+    domain: target.domain,
+    status: target.status,
+    syncRepo: Boolean(target.syncRepo),
+    hasRepoUrl: Boolean(target.repoUrl),
+  });
+
+  return target;
+}
+
+/**
+ * 列出项目元数据及本机路径解析状态（隐私项目未授权时不暴露敏感路径、文档与远端地址）。
+ */
+export function listProjectsWithLocalMeta(ctx, params = {}, { logger } = {}) {
+  assertPlainObject(params, '项目列表参数');
+  const workspace = loadWorkspaceConfig(ctx);
+  const { config: localConfig } = loadLocalConfig(ctx, { logger });
+  const includePrivate = params.includePrivate === true;
+  const includePaused = params.includePaused !== false;
+  const domainFilter = typeof params.domain === 'string' && params.domain.trim()
+    ? params.domain.trim()
+    : null;
+
+  if (domainFilter) {
+    assertEnum(domainFilter, 'domain', workspace.domains.map((d) => d.id));
+  }
+
+  const projects = workspace.projects
+    .filter((p) => (!domainFilter || p.domain === domainFilter) && (includePaused || p.status !== 'paused'))
+    .map((p) => {
+      const redacted = Boolean(p.isPrivate) && !includePrivate;
+      const meta = getProjectPathMeta(ctx, localConfig, p);
+      if (redacted) {
+        return {
+          id: p.id,
+          name: p.name,
+          domain: p.domain,
+          status: p.status || 'active',
+          isPrivate: true,
+          privateRedacted: true,
+          syncRepo: Boolean(p.syncRepo),
+          localNotPresent: meta.localNotPresent,
+          pathExists: meta.pathExists,
+        };
+      }
+      return {
+        id: p.id,
+        name: p.name,
+        domain: p.domain,
+        status: p.status || 'active',
+        isPrivate: Boolean(p.isPrivate),
+        privateRedacted: false,
+        relativePath: p.relativePath || null,
+        repoRelativePath: p.repoRelativePath || null,
+        syncRepo: Boolean(p.syncRepo),
+        syncPriority: p.syncPriority ?? null,
+        repoUrl: p.repoUrl || null,
+        docs: Array.isArray(p.docs) ? p.docs : [],
+        ...meta,
+      };
+    });
+
+  return {
+    domains: workspace.domains,
+    projects,
+    workspaceRoot: ctx.workspaceRoot,
   };
 }

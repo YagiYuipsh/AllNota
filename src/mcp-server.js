@@ -2,12 +2,15 @@ import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { getAcademicOverview, listAcademicDirectory } from './services/academic-tree.js';
 import {
+  createProject,
   createRuntimeContext,
   getValidProjectIds,
+  listProjectsWithLocalMeta,
   loadLocalConfig,
   loadWorkspaceConfig,
   refreshRuntimeDataContext,
   UNSORTED_BUCKET,
+  updateProject,
   updateProjectStatus,
 } from './services/config.js';
 import { clearGitStatusCache, scanManagedRepos } from './services/git-scanner.js';
@@ -344,6 +347,93 @@ export function buildToolDefinitions(ctx) {
         additionalProperties: false,
       },
     },
+    {
+      name: 'allnota_manage_projects',
+      description:
+        '管理工作台项目清单（写入共享 workspace.json 并经云盘同步至所有设备）：支持列出项目及本机路径状态（list）、新增项目（create）与编辑项目元数据（update，支持可选 repoUrl）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['list', 'create', 'update'],
+            description: '操作类型',
+          },
+          id: {
+            type: 'string',
+            maxLength: LIMITS.PROJECT_ID_MAX_LEN,
+            description: 'create 必填：新项目唯一 ID（小写字母/数字/短横线/下划线）；update 也可替代 projectId',
+          },
+          projectId: {
+            type: 'string',
+            enum: projectIds,
+            description: 'update 必填（或传 id）：要编辑的已有项目 ID',
+          },
+          name: {
+            type: 'string',
+            maxLength: LIMITS.PROJECT_NAME_MAX_LEN,
+            description: 'create 必填 / update 可选：项目显示名称',
+          },
+          domain: {
+            type: 'string',
+            enum: domainIds,
+            description: 'create 必填 / list、update 可选：所属领域 ID',
+          },
+          status: {
+            type: 'string',
+            enum: ['active', 'paused'],
+            description: '可选：项目状态（create 默认 active）',
+          },
+          isPrivate: {
+            type: 'boolean',
+            description: '可选：是否属于隐私域（默认 false）',
+          },
+          relativePath: {
+            type: 'string',
+            maxLength: LIMITS.PROJECT_REL_PATH_MAX_LEN,
+            description: '可选：相对于 workspaceRoot 的共享相对路径（如 projects/active/my-app），留空表示仅按本机映射或纯云端记录',
+          },
+          repoRelativePath: {
+            type: 'string',
+            maxLength: LIMITS.PROJECT_REL_PATH_MAX_LEN,
+            description: '可选：当 Git 仓库位于项目上级目录时的仓库相对路径',
+          },
+          syncRepo: {
+            type: 'boolean',
+            description: '可选：是否纳入两地 Git 同步中心（默认 false）',
+          },
+          syncPriority: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 99,
+            description: '可选：同步中心排序权重（1~99，数字越小越靠前）',
+          },
+          repoUrl: {
+            type: 'string',
+            maxLength: LIMITS.PROJECT_REPO_URL_MAX_LEN,
+            description: '可选：Git 远端地址（支持 https://...、ssh://... 或 git@host:owner/repo.git），便于跨机克隆参考',
+          },
+          docs: {
+            type: 'array',
+            maxItems: LIMITS.PROJECT_DOCS_MAX_ITEMS,
+            items: { type: 'string', maxLength: LIMITS.PROJECT_DOC_PATH_MAX_LEN },
+            description: '可选：常用预览文档相对路径列表（如 ["AGENTS.md", "README.md"]）',
+          },
+          includePrivate: {
+            type: 'boolean',
+            default: false,
+            description: '仅 list：是否展开隐私项目的路径、文档与远端地址详情',
+          },
+          includePaused: {
+            type: 'boolean',
+            default: true,
+            description: '仅 list：是否包含 paused 项目（默认 true）',
+          },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+    },
   ];
 }
 
@@ -393,6 +483,31 @@ async function executeTool(ctx, name, args, logger) {
       const updated = updateProjectStatus(ctx, input, { logger });
       clearGitStatusCache(updated.projectId);
       return updated;
+    }
+    case 'allnota_manage_projects': {
+      const { action, ...rest } = input;
+      if (action === 'list') {
+        return listProjectsWithLocalMeta(
+          ctx,
+          {
+            domain: rest.domain,
+            includePrivate: rest.includePrivate === true,
+            includePaused: rest.includePaused !== false,
+          },
+          { logger },
+        );
+      }
+      if (action === 'create') {
+        const created = createProject(ctx, rest, { logger });
+        clearGitStatusCache();
+        return { ok: true, project: created };
+      }
+      if (action === 'update') {
+        const updated = updateProject(ctx, rest, { logger });
+        clearGitStatusCache(updated.id);
+        return { ok: true, project: updated };
+      }
+      throw Object.assign(new Error(`未知 projects action: ${action}`), { code: 'INVALID_INPUT' });
     }
     default:
       throw Object.assign(new Error(`未知工具: ${name}`), { code: 'UNKNOWN_TOOL' });

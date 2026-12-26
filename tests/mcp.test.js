@@ -23,7 +23,7 @@ function makeTempCtx() {
   return { root, ctx: createRuntimeContext({ appRoot: root, dataDir }) };
 }
 
-test('MCP handler exposes all 7 tools with dynamic projectId enum and executes end-to-end tool calls', async () => {
+test('MCP handler exposes all 9 tools with dynamic projectId enum and executes end-to-end tool calls', async () => {
   const { root, ctx } = makeTempCtx();
   try {
     const handle = createMcpHandler(ctx);
@@ -38,11 +38,12 @@ test('MCP handler exposes all 7 tools with dynamic projectId enum and executes e
     assert.equal(init.result.serverInfo.name, 'allnota');
 
     const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    assert.equal(list.result.tools.length, 8);
+    assert.equal(list.result.tools.length, 9);
     const toolNames = list.result.tools.map((t) => t.name);
     assert.ok(toolNames.includes('allnota_academic_tree'));
     assert.ok(toolNames.includes('allnota_git_status'));
     assert.ok(toolNames.includes('allnota_set_project_status'));
+    assert.ok(toolNames.includes('allnota_manage_projects'));
 
     const saveTool = list.result.tools.find((t) => t.name === 'allnota_save_handoff');
     assert.ok(saveTool.inputSchema.properties.projectId.enum.includes('demo-web-app'));
@@ -123,6 +124,6 @@ test('Real stdio child process outputs pure JSON-RPC frames on stdout without po
   assert.equal(responses[0].id, 10);
   assert.equal(responses[0].result.serverInfo.name, 'allnota');
   assert.equal(responses[1].id, 11);
-  assert.equal(responses[1].result.tools.length, 8);
+  assert.equal(responses[1].result.tools.length, 9);
   assert.equal(responses[2].id, 12);
 });

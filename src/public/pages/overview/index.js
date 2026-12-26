@@ -66,10 +66,13 @@ const OVERVIEW_TEMPLATE = `
       <h2>🧭 领域全景与快速 Portal</h2>
       <span class="muted-text">paused 状态自动静默一切未提交/未同步与 DDL 提醒（与文件夹物理位置无关）</span>
     </div>
-    <label class="checkbox-label">
-      <input type="checkbox" id="chk-hide-paused-cards" />
-      隐藏已暂停项目卡片
-    </label>
+    <div class="row-actions">
+      <label class="checkbox-label">
+        <input type="checkbox" id="chk-hide-paused-cards" />
+        隐藏已暂停项目卡片
+      </label>
+      <button id="btn-add-project" class="btn btn-primary btn-xs">+ 新增项目</button>
+    </div>
   </div>
   <div id="domains-container" class="domains-container"></div>
 `;
