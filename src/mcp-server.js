@@ -419,6 +419,11 @@ export function buildToolDefinitions(ctx) {
             items: { type: 'string', maxLength: LIMITS.PROJECT_DOC_PATH_MAX_LEN },
             description: '可选：常用预览文档相对路径列表（如 ["AGENTS.md", "README.md"]）',
           },
+          allowPrivate: {
+            type: 'boolean',
+            default: false,
+            description: '仅 update：编辑 isPrivate=true 的隐私项目时，必须经用户确认后传 true',
+          },
           includePrivate: {
             type: 'boolean',
             default: false,

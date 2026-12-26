@@ -1,7 +1,7 @@
 import { apiRequest, escapeHtml } from '../api.js';
 import { loadBootstrap, loadGitStatus } from '../core/actions.js';
 import { notifyStateChange, state } from '../core/state.js';
-import { closeModal, openModal, showToast } from '../core/ui.js';
+import { bindDirectoryPickers, closeModal, openModal, showToast } from '../core/ui.js';
 
 function parseDocsInput(rawText) {
   return String(rawText || '')
@@ -98,11 +98,11 @@ function openProjectFormModal(existingProject = null) {
         <div class="form-field" style="justify-content:flex-end;">
           <div class="row-actions" style="min-height:32px;">
             <label class="checkbox-label">
-              <input type="checkbox" id="proj-sync-repo" ${(isEdit ? existingProject.syncRepo : true) ? 'checked' : ''} ${isAllNotaSelf ? 'disabled' : ''} />
+              <input type="checkbox" id="proj-sync-repo" ${(isEdit ? existingProject.syncRepo : true) ? 'checked' : ''} ${(isAllNotaSelf || isExternalAcademic) ? 'disabled' : ''} />
               纳入 Git 同步中心
             </label>
             <label class="checkbox-label">
-              <input type="checkbox" id="proj-private" ${(isEdit && existingProject.isPrivate) ? 'checked' : ''} ${isAllNotaSelf ? 'disabled' : ''} />
+              <input type="checkbox" id="proj-private" ${(isEdit && existingProject.isPrivate) ? 'checked' : ''} ${(isAllNotaSelf || isExternalAcademic) ? 'disabled' : ''} />
               隐私板块 (isPrivate)
             </label>
           </div>
@@ -122,13 +122,23 @@ function openProjectFormModal(existingProject = null) {
       ${canBindLocalPath ? `
         <div class="form-field" style="margin-top:10px;">
           <label>当前电脑专属路径（可选 · 仅存本机 machine.local.json，不影响其他设备）</label>
-          <input
-            type="text"
-            id="proj-local-path"
-            value="${escapeHtml(currentOverride.path || '')}"
-            placeholder="留空走默认相对路径；若本机放在独立位置可填绝对路径，如 E:\\Code\\my-app"
-            ${currentOverride.notPresent ? 'disabled' : ''}
-          />
+          <div class="input-with-picker">
+            <input
+              type="text"
+              id="proj-local-path"
+              value="${escapeHtml(currentOverride.path || '')}"
+              placeholder="留空走默认相对路径；若本机放在独立位置可选取绝对路径，如 E:\\Code\\my-app"
+              ${currentOverride.notPresent ? 'disabled' : ''}
+            />
+            <button
+              type="button"
+              class="btn btn-sm btn-pick-dir"
+              data-pick-target="#proj-local-path"
+              data-pick-title="选择项目在本机的文件夹目录"
+              data-pick-fallback="${escapeHtml((isEdit && existingProject.resolvedPath) || machine.workspaceRoot || '')}"
+              ${currentOverride.notPresent ? 'disabled' : ''}
+            >📂 选择...</button>
+          </div>
           ${currentOverride.notPresent ? '<div class="record-meta">当前已在「⚙ 设置」中将此项目标记为「本机无此项目」。</div>' : ''}
         </div>
       ` : ''}
@@ -136,15 +146,17 @@ function openProjectFormModal(existingProject = null) {
       <details class="form-details" style="margin-top:10px;" ${hasAdvancedValues ? 'open' : ''}>
         <summary>高级选项（独立 Git 仓库相对路径、同步排序权重）</summary>
         <div class="form-grid-2" style="margin-top:8px;">
-          <div class="form-field">
-            <label>Git 仓库相对路径 (repoRelativePath · 留空同 relativePath)</label>
-            <input
-              type="text"
-              id="proj-repo-rel-path"
-              value="${escapeHtml(isEdit ? (existingProject.repoRelativePath || '') : '')}"
-              placeholder="例如 personal（当项目是仓库子目录时填）"
-            />
-          </div>
+          ${!isExternalAcademic ? `
+            <div class="form-field">
+              <label>Git 仓库相对路径 (repoRelativePath · 留空同 relativePath)</label>
+              <input
+                type="text"
+                id="proj-repo-rel-path"
+                value="${escapeHtml(isEdit ? (existingProject.repoRelativePath || '') : '')}"
+                placeholder="例如 personal（当项目是仓库子目录时填）"
+              />
+            </div>
+          ` : ''}
           <div class="form-field">
             <label>同步排序权重 (syncPriority · 1~99，越小越靠前)</label>
             <input
@@ -164,6 +176,7 @@ function openProjectFormModal(existingProject = null) {
     </form>
   `, (body) => {
     body.querySelector('#btn-cancel-proj').onclick = () => closeModal();
+    bindDirectoryPickers(body);
 
     const idInput = body.querySelector('#proj-id');
     if (idInput && !isEdit) {
@@ -184,7 +197,8 @@ function openProjectFormModal(existingProject = null) {
       const repoUrl = body.querySelector('#proj-repo-url').value.trim();
       const relPathEl = body.querySelector('#proj-rel-path');
       const relativePath = relPathEl ? relPathEl.value.trim() : undefined;
-      const repoRelativePath = body.querySelector('#proj-repo-rel-path').value.trim();
+      const repoRelEl = body.querySelector('#proj-repo-rel-path');
+      const repoRelativePath = repoRelEl ? repoRelEl.value.trim() : undefined;
       const prioRaw = body.querySelector('#proj-sync-priority').value.trim();
 
       let syncPriority;
@@ -198,11 +212,13 @@ function openProjectFormModal(existingProject = null) {
 
       const payload = {
         ...(isEdit ? { projectId: rawId } : { id: rawId }),
+        ...(isEdit && state.includePrivate ? { allowPrivate: true } : {}),
         name,
         domain,
-        ...(isAllNotaSelf ? {} : { status, syncRepo, isPrivate }),
+        ...(isAllNotaSelf ? {} : { status }),
+        ...((isAllNotaSelf || isExternalAcademic) ? {} : { syncRepo, isPrivate }),
         ...(relativePath !== undefined ? { relativePath } : {}),
-        repoRelativePath,
+        ...(repoRelativePath !== undefined ? { repoRelativePath } : {}),
         repoUrl,
         docs,
         ...(syncPriority !== undefined ? { syncPriority } : {}),
@@ -216,6 +232,7 @@ function openProjectFormModal(existingProject = null) {
 
         const localPathEl = body.querySelector('#proj-local-path');
         let localPathNotice = '';
+        let localPathFailed = false;
         if (canBindLocalPath && localPathEl && !localPathEl.disabled) {
           const nextLocalPath = localPathEl.value.trim();
           const prevLocalPath = currentOverride.path || '';
@@ -239,16 +256,19 @@ function openProjectFormModal(existingProject = null) {
               });
               localPathNotice = nextLocalPath ? '（并已绑定本机路径）' : '（并已清除本机路径覆写）';
             } catch (localErr) {
-              showToast(`项目已保存，但本机路径保存失败: ${localErr.message}`);
+              localPathFailed = true;
+              showToast(`项目元数据已保存，但本机路径校验未通过: ${localErr.message}`);
             }
           }
         }
 
-        closeModal();
-        showToast(`${isEdit ? '已更新项目' : '已新增项目'}「${res.project.name}」${localPathNotice}`);
         await loadBootstrap();
         await loadGitStatus(true);
         notifyStateChange('projects');
+        closeModal();
+        if (!localPathFailed) {
+          showToast(`${isEdit ? '已更新项目' : '已新增项目'}「${res.project.name}」${localPathNotice}`);
+        }
       } catch (err) {
         showToast(`${isEdit ? '保存失败' : '创建失败'}: ${err.message}`);
       }

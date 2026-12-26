@@ -12,6 +12,7 @@ import {
   loadWorkspaceConfig,
   updateProject,
 } from '../src/services/config.js';
+import { getManagedRepos } from '../src/services/git-scanner.js';
 
 function makeTempProjectEnv() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'allnota-proj-crud-'));
@@ -92,10 +93,31 @@ test('createProject and updateProject validate inputs, protect core invariants, 
     const clearedUrl = updateProject(ctx, { projectId: 'new-tool_1', repoUrl: '' });
     assert.equal(clearedUrl.repoUrl, undefined);
 
-    // 4. 保护 allnota 自身核心不变量
+    // 4. 保护 allnota 与 study-courses 核心不变量，以及隐私项目 allowPrivate 鉴权
     assert.throws(() => updateProject(ctx, { projectId: 'allnota', status: 'paused' }), (err) => err.code === 'INVALID_INPUT');
     assert.throws(() => updateProject(ctx, { projectId: 'allnota', isPrivate: true }), (err) => err.code === 'INVALID_INPUT');
     assert.throws(() => updateProject(ctx, { projectId: 'allnota', syncRepo: false }), (err) => err.code === 'INVALID_INPUT');
+
+    assert.throws(() => updateProject(ctx, { projectId: 'study-courses', syncRepo: true }), (err) => err.code === 'INVALID_INPUT');
+    assert.throws(() => updateProject(ctx, { projectId: 'study-courses', isPrivate: true }), (err) => err.code === 'INVALID_INPUT');
+    assert.throws(() => updateProject(ctx, { projectId: 'study-courses', relativePath: 'courses' }), (err) => err.code === 'INVALID_INPUT');
+    assert.throws(() => updateProject(ctx, { projectId: 'study-courses', repoRelativePath: 'courses' }), (err) => err.code === 'INVALID_INPUT');
+
+    // 未传 allowPrivate: true 禁止编辑或通过 update 窥探/解除隐私项目
+    assert.throws(
+      () => updateProject(ctx, { projectId: 'personal-notes', isPrivate: false }),
+      (err) => err.code === 'PRIVATE_BLOCKED' && err.status === 403,
+    );
+    const updatedPriv = updateProject(ctx, {
+      projectId: 'personal-notes',
+      allowPrivate: true,
+      repoUrl: 'git@github.com:example/private-notes.git',
+    });
+    assert.equal(updatedPriv.repoUrl, 'git@github.com:example/private-notes.git');
+
+    // Git 纳管列表透传 repoUrl 供同步中心展示克隆参考
+    const managed = getManagedRepos(ctx, { includePaused: true });
+    assert.equal(managed.find((r) => r.id === 'personal-notes').repoUrl, 'git@github.com:example/private-notes.git');
 
     // 5. listProjectsWithLocalMeta 严格遵守隐私折叠
     const redactedList = listProjectsWithLocalMeta(ctx, { includePrivate: false });
@@ -256,6 +278,35 @@ test('MCP allnota_manage_projects creates/updates projects and refreshes dynamic
     });
     assert.equal(updRes.result.isError, false);
     assert.equal(JSON.parse(updRes.result.content[0].text).project.name, 'MCP Added Renamed');
+
+    // MCP 未传 allowPrivate=true 时拦截对隐私项目的编辑
+    const blockedPrivUpd = await handle({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'allnota_manage_projects',
+        arguments: { action: 'update', projectId: 'personal-notes', isPrivate: false },
+      },
+    });
+    assert.equal(blockedPrivUpd.result.isError, true);
+    assert.equal(JSON.parse(blockedPrivUpd.result.content[0].text).code, 'PRIVATE_BLOCKED');
+
+    const okPrivUpd = await handle({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'allnota_manage_projects',
+        arguments: {
+          action: 'update',
+          projectId: 'personal-notes',
+          allowPrivate: true,
+          repoUrl: 'https://github.com/example/personal-notes.git',
+        },
+      },
+    });
+    assert.equal(okPrivUpd.result.isError, false);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

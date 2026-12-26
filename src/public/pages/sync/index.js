@@ -73,9 +73,11 @@ export function renderSyncPage() {
                 <strong>${escapeHtml(r.name)}</strong>
                 <span class="badge badge-danger">${escapeHtml(r.error || '不可用')}</span>
               </div>
-              <div class="record-meta" style="margin-top:3px;">${escapeHtml(r.repoPath)}</div>
+              <div class="record-meta" style="margin-top:3px;">本地预期路径：${escapeHtml(r.repoPath)}</div>
+              ${r.repoUrl ? `<div class="record-meta" style="margin-top:2px;">远端克隆地址：<code>${escapeHtml(r.repoUrl)}</code></div>` : ''}
             </div>
             <div class="row-actions">
+              ${r.repoUrl ? `<button class="btn btn-xs" data-copy-repo-url="${escapeHtml(r.repoUrl)}">📋 复制克隆地址</button>` : ''}
               <button class="btn btn-xs" data-open-settings="1">⚙ 配置本机路径 / 标记无此项目</button>
             </div>
           </div>
@@ -112,6 +114,7 @@ export function renderSyncPage() {
             <div class="record-meta" style="margin-top:3px;">
               ${escapeHtml(r.repoPath)}
               ${r.headShort ? ` · 最新提交 ${escapeHtml(r.headShort)} (${escapeHtml(formatShortTime(r.lastCommitAt))}) ${escapeHtml(r.lastCommitSubject || '')}` : ''}
+              ${r.repoUrl ? ` · 远端: ${escapeHtml(r.repoUrl)}` : ''}
             </div>
           </div>
           <div class="row-actions">
@@ -121,6 +124,7 @@ export function renderSyncPage() {
               <button class="btn btn-xs" data-fetch-repo="${escapeHtml(r.id)}">🔄 Fetch</button>
               <button class="btn btn-xs btn-primary" data-pull-repo="${escapeHtml(r.id)}">⬇️ Pull (--ff-only)</button>
             `}
+            ${r.repoUrl ? `<button class="btn btn-xs btn-ghost" data-copy-repo-url="${escapeHtml(r.repoUrl)}" title="复制登记的 Git 远端地址">📋 远端</button>` : ''}
             ${r.isAllNotaSelf ? '<button class="btn btn-xs" data-open-datadir="1">📁 数据目录</button>' : ''}
             <button class="btn btn-xs" data-open-repo="${escapeHtml(r.repoPath)}">📂 打开目录</button>
           </div>
@@ -169,6 +173,17 @@ export function renderSyncPage() {
   });
   listEl.querySelectorAll('[data-open-settings]').forEach((btn) => {
     btn.onclick = () => openSettingsModal();
+  });
+  listEl.querySelectorAll('[data-copy-repo-url]').forEach((btn) => {
+    btn.onclick = async () => {
+      const urlText = btn.dataset.copyRepoUrl;
+      try {
+        await navigator.clipboard.writeText(urlText);
+        showToast('已复制远端仓库地址');
+      } catch {
+        showToast(`远端地址: ${urlText}`);
+      }
+    };
   });
 }
 

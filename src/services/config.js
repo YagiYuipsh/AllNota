@@ -56,6 +56,7 @@ const ALLOWED_PROJECT_UPDATE_KEYS = new Set([
   'domain',
   'status',
   'isPrivate',
+  'allowPrivate',
   'relativePath',
   'repoRelativePath',
   'syncRepo',
@@ -949,6 +950,18 @@ export function updateProject(ctx, params, { logger } = {}) {
     throw err;
   }
 
+  if (params.allowPrivate !== undefined && typeof params.allowPrivate !== 'boolean') {
+    throw createValidationError('allowPrivate 必须是布尔值');
+  }
+  if (target.isPrivate && params.allowPrivate !== true) {
+    const err = new Error('该项目属于隐私域（isPrivate: true），请先开启隐私视图或显式传 allowPrivate: true 后再编辑');
+    err.code = 'PRIVATE_BLOCKED';
+    err.status = 403;
+    throw err;
+  }
+
+  const isAcademicEntry = target.id === 'study-courses' || target.externalRootKey === 'academicRoot';
+
   if (params.name !== undefined) {
     target.name = assertNonEmptyString(params.name, 'name', LIMITS.PROJECT_NAME_MAX_LEN);
   }
@@ -969,6 +982,9 @@ export function updateProject(ctx, params, { logger } = {}) {
     if (target.id === 'allnota' && params.isPrivate === true) {
       throw createValidationError('AllNota 工作台自身不能设为隐私项目');
     }
+    if (isAcademicEntry && params.isPrivate === true) {
+      throw createValidationError('课程学习入口（study-courses）需保持非隐私状态，以确保全局课程 DDL 雷达正常工作');
+    }
     target.isPrivate = params.isPrivate;
   }
   if (params.syncRepo !== undefined) {
@@ -978,6 +994,9 @@ export function updateProject(ctx, params, { logger } = {}) {
     if (target.id === 'allnota' && params.syncRepo === false) {
       throw createValidationError('AllNota 工作台自身必须保持 syncRepo=true');
     }
+    if (isAcademicEntry && params.syncRepo === true) {
+      throw createValidationError('课程学习入口（study-courses）绑定本机 academicRoot，不能设为 Git 同步代码仓');
+    }
     target.syncRepo = params.syncRepo;
   }
   if (params.syncPriority !== undefined) {
@@ -985,6 +1004,9 @@ export function updateProject(ctx, params, { logger } = {}) {
   }
   if (params.relativePath !== undefined) {
     const nextRel = validateWorkspaceRelativeSubpath(params.relativePath, 'relativePath');
+    if (isAcademicEntry && nextRel) {
+      throw createValidationError('课程学习入口（study-courses）由本机 academicRoot 驱动，不支持设置工作区 relativePath');
+    }
     if (nextRel) {
       target.relativePath = nextRel;
     } else {
@@ -993,6 +1015,9 @@ export function updateProject(ctx, params, { logger } = {}) {
   }
   if (params.repoRelativePath !== undefined) {
     const nextRepoRel = validateWorkspaceRelativeSubpath(params.repoRelativePath, 'repoRelativePath');
+    if (isAcademicEntry && nextRepoRel) {
+      throw createValidationError('课程学习入口（study-courses）不支持设置工作区 repoRelativePath');
+    }
     if (nextRepoRel) {
       target.repoRelativePath = nextRepoRel;
     } else {
