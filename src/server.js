@@ -21,8 +21,10 @@ import {
 import {
   clearGitStatusCache,
   fetchManagedRepo,
+  getPushPreview,
   pullAllManagedReposFfOnly,
   pullManagedRepoFfOnly,
+  pushManagedRepos,
   scanManagedRepos,
   syncAllNotaData,
 } from './services/git-scanner.js';
@@ -502,6 +504,21 @@ export function createAppServer(options = {}) {
         }
         const repoId = assertNonEmptyString(body.repoId, 'repoId', 80);
         const data = await pullManagedRepoFfOnly(ctx, repoId, { logger });
+        sendJson(res, 200, data);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/git/outgoing') {
+        const repoId = urlObj.searchParams.get('repoId') || null;
+        const allowPrivate = urlObj.searchParams.get('allowPrivate') === 'true';
+        const data = await getPushPreview(ctx, { repoId, allowPrivate }, { logger });
+        sendJson(res, 200, data);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/git/push') {
+        const body = await readJsonBody(req);
+        const data = await pushManagedRepos(ctx, body, { logger });
         sendJson(res, 200, data);
         return;
       }

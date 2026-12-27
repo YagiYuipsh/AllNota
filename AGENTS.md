@@ -20,7 +20,7 @@
   - HTTP 服务仅绑定 `127.0.0.1`；所有写操作/唤起接口必须经过 `Host`、`Origin` 与 `X-AllNota-Token` 校验；所有响应保持 `Cache-Control: no-store`。
   - 本地唤起坚持 Explorer-only：目录直接打开，文件一律强制走 `explorer.exe /select,` 高亮选中，严禁直接执行 `.exe`/`.bat`/`.lnk`；`.bat` 启动脚本必须保持纯 ASCII + CRLF，复杂逻辑放在 `src/launcher-cli.js`。
   - MCP 进程严禁向 `stdout` 输出任何非 JSON-RPC 文本（日志一律走 `logger.js` 与 `stderr`），且日志必须经过 `sanitizeMeta` 脱敏（禁止记录正文与 Token）。
-- **同步白名单边界**：所有纳管代码仓（含 `AllNota` 自身）仅提供状态扫描、手动 `fetch` 与安全 `pull --ff-only`，严禁添加一键自动 commit/push；个人数据（`dataDir`）由云盘（如 Google Drive）自动同步，绝不与代码混入同一 Git 提交。
+- **同步白名单边界**：所有纳管代码仓（含 `AllNota` 自身）提供状态扫描、手动 `fetch`、安全 `pull --ff-only`，以及**仅限 Web 看板人工二次确认的已提交代码按序快进 `push`**（只推已 Commit 的 `HEAD`，不处理未提交脏文件且有脏数据时必须显著黄标提醒；严禁任何自动 `add/commit`、严禁 `--force` 强推、严禁向 MCP 暴露写 Git 工具）；个人数据（`dataDir`）由云盘（如 Google Drive）自动同步，绝不与代码混入同一 Git 提交。
 
 ## Branch, `DEV-XXX` / `TS-XXX` & merge workflow（强制执行）
 

@@ -10,6 +10,7 @@ import {
 import { state, subscribeState } from '../../js/core/state.js';
 import { openPathInExplorer, showToast } from '../../js/core/ui.js';
 import { openSettingsModal } from '../../js/modals/settings-modal.js';
+import { openBatchPushModal, openSingleRepoPushModal } from './push-modal.js';
 
 const SYNC_TEMPLATE = `
   <div class="panel">
@@ -28,6 +29,7 @@ const SYNC_TEMPLATE = `
           查看已暂停仓
         </label>
         <button id="btn-pull-all" class="btn btn-primary btn-sm">🚀 开机一键安全拉取 (仅 Active)</button>
+        <button id="btn-push-batch" class="btn btn-accent btn-sm">📤 批量选择推送</button>
         <button id="btn-refresh-git" class="btn btn-ghost btn-sm">↻ 强制重扫状态</button>
       </div>
     </div>
@@ -47,6 +49,13 @@ export function renderSyncPage() {
   const pausedCount = state.gitStatus.summary?.pausedCount || 0;
   const notPresentCount = state.gitStatus.summary?.notPresentCount || 0;
   const missingCount = state.gitStatus.summary?.missingRepos || 0;
+  const aheadReposCount = state.gitStatus.summary?.aheadRepos || 0;
+  const batchPushBtn = document.getElementById('btn-push-batch');
+  if (batchPushBtn) {
+    batchPushBtn.textContent = aheadReposCount > 0
+      ? `📤 批量选择推送 (${aheadReposCount})`
+      : '📤 批量选择推送';
+  }
   const subEl = document.getElementById('sync-subtitle');
   const isExternalData = Boolean(state.bootstrap?.machine?.isExternalDataDir);
   if (subEl) {
@@ -151,6 +160,12 @@ export function renderSyncPage() {
             ` : `
               <button class="btn btn-xs" data-fetch-repo="${escapeHtml(r.id)}">🔄 Fetch</button>
               <button class="btn btn-xs btn-primary" data-pull-repo="${escapeHtml(r.id)}">⬇️ Pull (--ff-only)</button>
+              ${(!redacted && r.hasUpstream && r.ahead > 0 && r.behind === 0)
+                ? `<button class="btn btn-xs btn-accent" data-push-repo="${escapeHtml(r.id)}" title="预览最新已提交 Commit 并确认快进推送">⬆️ Push (${escapeHtml(r.ahead)})</button>`
+                : ''}
+              ${(!redacted && r.hasUpstream && r.ahead > 0 && r.behind > 0)
+                ? `<button class="btn btn-xs btn-ghost" data-push-blocked-behind="${escapeHtml(r.behind)}" title="本地落后于远端，需先 Pull 后再推送">⬆️ Push (需先 Pull)</button>`
+                : ''}
             `}
             ${(!redacted && r.repoUrl) ? `<button class="btn btn-xs btn-ghost" data-copy-repo-url="${escapeHtml(r.repoUrl)}" title="复制登记的 Git 远端地址">📋 远端</button>` : ''}
             ${r.isAllNotaSelf ? '<button class="btn btn-xs" data-open-datadir="1">📁 数据目录</button>' : ''}
@@ -195,6 +210,12 @@ export function renderSyncPage() {
         btn.disabled = false;
       }
     };
+  });
+  listEl.querySelectorAll('[data-push-repo]').forEach((btn) => {
+    btn.onclick = () => openSingleRepoPushModal(btn.dataset.pushRepo, { triggerBtn: btn });
+  });
+  listEl.querySelectorAll('[data-push-blocked-behind]').forEach((btn) => {
+    btn.onclick = () => showToast(`本地分支落后于远端（↓ ${btn.dataset.pushBlockedBehind}），请先执行 Pull (--ff-only)`);
   });
   listEl.querySelectorAll('[data-resume-repo]').forEach((btn) => {
     btn.onclick = () => toggleProjectStatus(btn.dataset.resumeRepo, 'active');
@@ -243,6 +264,7 @@ export function initSyncPage() {
     loadGitStatus(false);
   };
   document.getElementById('btn-refresh-git').onclick = () => loadGitStatus(true);
+  document.getElementById('btn-push-batch').onclick = (e) => openBatchPushModal({ triggerBtn: e.currentTarget });
   document.getElementById('btn-pull-all').onclick = async () => {
     const btn = document.getElementById('btn-pull-all');
     btn.disabled = true;

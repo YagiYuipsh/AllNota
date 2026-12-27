@@ -38,7 +38,7 @@ flowchart TB
       HandoffSvc["handoff-service.js (全局总览 / 60s 幂等交接 / 隐私折叠)"]
       RecordSvc["record-service.js (DDL 精准名称查重 / Inbox 录入与跨项目转正)"]
       AcademicSvc["academic-tree.js (学期倒序 / 课程与模块两级按需懒加载)"]
-      GitSvc["git-scanner.js & git-meta.js (30s 缓存扫描 / fetch / pull --ff-only)"]
+      GitSvc["git-scanner.js & git-meta.js (30s 缓存扫描 / fetch / pull --ff-only / Web 受控按序 push)"]
       NativeLauncher["launcher.js (Explorer-only 安全定位 / IFileOpenDialog 目录选择)"]
     end
   end
@@ -97,7 +97,7 @@ flowchart LR
   subgraph Pages["四大主视图目录 (pages/*)"]
     OverviewPage["pages/overview/ (index.js + ddl-panel.js + inbox-panel.js + domains-grid.js)"]
     AcademicPage["pages/academic/ (index.js + course-meta-modal.js)"]
-    SyncPage["pages/sync/ (index.js 多仓状态卡片 / 安全拉取 / 缺失目录优雅降级)"]
+    SyncPage["pages/sync/ (index.js + push-modal.js 多仓状态卡片 / 安全拉取 / 单仓与多选按序推送确认)"]
     TimelinePage["pages/timeline/ (index.js 跨项目历史交接时间轴)"]
   end
 
@@ -179,7 +179,7 @@ flowchart TD
 | `src/services/handoff-service.js` | 全局聚合总览 `getOverview`；短期会话交接读写（60 秒同内容自动幂等防抖、自动快照当前仓库短 `gitHead`）；`isPrivate: true` 隐私域默认脱敏拦截。 |
 | `src/services/record-service.js` | DDL 雷达（按 `projectId + course` 规范化标题查重：同名同日硬拦截、同名异日或互相包含软警告 + `ackDuplicate` 豁免开关）；Idea Inbox 随手记去重与跨目录安全迁移转正（先原子落盘目标文件再删源文件）。 |
 | `src/services/academic-tree.js` | 学年学期语义倒序（如 `2627Fall > 2526Spring`）；第一层仅加载学期与课程模块胶囊，第二层按需懒加载指定子目录文件列表；课程快捷外链与备注持久化（`academic-meta.json`）。 |
-| `src/services/git-scanner.js` | 纳管活跃代码仓并发扫描（30s TTL 内存缓存 + `inFlightScans` 并发合并）；自动识别“有新提交未交接（`handoffStale`）”；手动 `fetch --prune` 与安全快进 `pull --ff-only`；自动静默跳过 `paused` 与 `notPresent` 项目，对缺失目录优雅降级（`dir_not_found` / `not_git_repo`）。 |
+| `src/services/git-scanner.js` | 纳管活跃代码仓并发扫描（30s TTL 内存缓存 + `inFlightScans` 并发合并）；自动识别“有新提交未交接（`handoffStale`）”；手动 `fetch --prune`、安全快进 `pull --ff-only` 与仅限 Web 人工确认的按序快进 `push`（`AllNota 置顶 → syncPriority → id`，仅推已提交 `HEAD` + `expectedHead` 乐观锁 + 脏数据提醒 + 失败归因与日志）；自动静默跳过 `paused` 与 `notPresent` 项目，对缺失目录优雅降级。 |
 | `src/services/git-meta.js` | 轻量同步读取单个仓库当前分支、短 `HEAD` 提交哈希与 ahead/behind 计数（供交接快照与自检使用）。 |
 | `src/services/launcher.js` | 本地资源管理器安全唤起（目录直接打开，所有文件强制走 `explorer.exe /select,` 高亮定位，绝不直接执行任何程序）；Windows 原生 `IFileOpenDialog` 文件夹选择器（纯静态 Base64 脚本 + 环境变量传参 + 单实例防重入锁）。 |
 | `src/services/time.js` | 全局唯一东八区北京时间（`+08:00`）格式化出口（ISO 时间戳、按天日志日期戳、记录文件名时间戳），杜绝裸调 `toISOString()`。 |
@@ -292,7 +292,7 @@ Web 端与 Agent MCP 端能力一一对应，读写同一份 `dataDir` 实时互
 | **DDL 雷达** | `GET /api/deadlines`<br/>`POST /api/deadlines`<br/>`PATCH /api/deadlines` | `allnota_manage_deadlines` (`list` / `add` / `update`) | `record-service.js` |
 | **Idea Inbox 想法池** | `GET /api/inbox`<br/>`POST /api/inbox`<br/>`PATCH /api/inbox` | `allnota_manage_inbox` (`list` / `add` / `update`) | `record-service.js` |
 | **学习资料目录树** | `GET /api/academic`<br/>`GET /api/academic/dir`<br/>`POST /api/academic/course-meta` | `allnota_academic_tree` | `academic-tree.js` |
-| **多仓 Git 同步中心** | `GET /api/git/status`<br/>`POST /api/git/fetch`<br/>`POST /api/git/pull`<br/>`POST /api/git/sync-allnota-data` (兼容提示) | `allnota_git_status` *(MCP 侧严格只读扫描)* | `git-scanner.js`<br/>`git-meta.js` |
+| **多仓 Git 同步中心** | `GET /api/git/status`<br/>`POST /api/git/fetch`<br/>`POST /api/git/pull`<br/>`GET /api/git/outgoing`<br/>`POST /api/git/push` *(仅限 Web 二次确认)*<br/>`POST /api/git/sync-allnota-data` (兼容提示) | `allnota_git_status` *(MCP 侧严格只读扫描，不暴露 push)* | `git-scanner.js`<br/>`git-meta.js` |
 | **本机配置与交互** | `GET /api/docs/preview`<br/>`POST /api/open-explorer`<br/>`POST /api/pick-directory`<br/>`POST /api/settings/local` | *(仅限本机浏览器受控操作，不对 MCP 暴露系统唤起)* | `server.js`<br/>`launcher.js`<br/>`config.js` |
 
 ---

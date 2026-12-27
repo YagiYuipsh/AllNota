@@ -85,6 +85,7 @@ test('Modular frontend serves all per-page stylesheets and recursively resolves 
       '/pages/academic/index.js',
       '/pages/academic/course-meta-modal.js',
       '/pages/sync/index.js',
+      '/pages/sync/push-modal.js',
       '/pages/timeline/index.js',
     ]) {
       assert.ok(visited.has(expectedMod), `缺少预期模块: ${expectedMod}`);

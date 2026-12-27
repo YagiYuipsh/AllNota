@@ -6,6 +6,22 @@
 
 ---
 
+## DEV-011 · 2026-12-27 · 受控 Git 快进推送（单仓确认 + 多选勾选按序批量 Push + 脏数据强提醒与失败归因日志）
+
+- **开发代号**：`DEV-011`
+- **关联分支**：`feat/DEV-011-controlled-git-push`
+- **需求背景**：双机协作退场（合盖出门）时，多个活跃代码仓存在已提交待推记录（`ahead > 0`），此前需逐个打开本地目录与终端手动执行 `git push`。需要在严格不提供自动 `commit`、不触碰未提交脏文件、不开放 `--force` 且不向 MCP 暴露写 Git 权限的前提下，在 Web 同步中心提供单卡片与多选勾选的受控按序推送能力。
+- **核心改动**：
+  1. `src/services/git-scanner.js`：
+     - `inspectSingleRepo` 新增精确上游分支解析（`upstream`、`upstreamRemote`、`upstreamMergeRef`），所有 Git 子进程注入 `GIT_TERMINAL_PROMPT=0` 与 `GCM_INTERACTIVE=never` 防止后台无窗口凭据弹窗挂死。
+     - 新增确定性先后次序比较器 `compareRepoPushOrder`（`AllNota` 自身置顶 → `syncPriority` 升序 → 项目 `id` 字典序），预览列表与批量推送执行均在后端强制按该次序串行推进。
+     - 新增 `getPushPreview`（实时重扫待推仓库最新 Commit 短哈希 `headShort` 与 `lastCommitSubject`、未提交脏文件数 `dirtyCount` 与可推送状态）与 `pushManagedRepos`（仅推送已提交 `HEAD:<upstreamMergeRef>`，支持 `expectedHead` 乐观锁防误推新提交，内置 `classifyGitPushFailure` 细分 `non_fast_forward` / `auth_failed` / `hook_declined` / `network_or_timeout` / `head_mismatch` 等失败原因，并输出全链路结构化 JSONL 日志）。
+  2. `src/server.js`：新增受 `Host` + `Origin` + `X-AllNota-Token` 保护的 `GET /api/git/outgoing` 与 `POST /api/git/push` 接口（`src/mcp-server.js` 保持只读不暴露 Push 工具）。
+  3. `src/public/pages/sync/{index,push-modal}.js` & `src/public/pages/sync/sync.css`：新增单卡片 `⬆️ Push (N)` 确认框与顶栏 `📤 批量选择推送` 多选向导（勾选界面 → 按内部先后次序排列的确认卡片 → 执行结果回执）；各界面均展示最新 Commit `hash + message`（不含具体 diff），对 `dirtyCount > 0` 的仓库展示显著黄标提醒，并对推送失败展示详细原因、Git `stderr` 摘要与一键打开本地目录入口。
+  4. `AGENTS.md`、`README.md`、`docs/architecture.md` & `tests/git-push.test.js`：同步更新白名单规范与架构图，新增覆盖先后次序、脏文件保留、乐观锁拦截、非快进/Hook 失败归因及 JSONL 日志落盘的专项单元测试。
+
+---
+
 ## DEV-010 · 2026-12-27 · 项目全景架构文档与多维 Mermaid 架构图（`docs/architecture.md`）
 
 - **开发代号**：`DEV-010`
