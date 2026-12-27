@@ -31,6 +31,15 @@ const SERVER_INFO = {
   version: '0.1.0',
 };
 
+export const MCP_SERVER_INSTRUCTIONS = [
+  'AllNota 是用户的个人多任务中枢工作台（跨会话/跨设备交接、DDL 雷达、Idea Inbox、学习资料目录、只读多仓 Git 同步状态与项目清单）。',
+  '1. 何时主动调用：用户要求接手/延续跨会话或跨设备进度时先调 allnota_overview / allnota_get_handoff；收工或换设备前调 allnota_save_handoff；涉及截止日期、灵感、课程目录、项目增改或暂停提醒时调用对应 allnota_* 工具。',
+  '2. Handoff 边界：allnota_save_handoff 仅写短期会话上下文（刚完成什么、关键决策、下一步 1~3 项、核心文件，总计 ≤15 行），不替代各项目仓库的 STATUS.md / PLAN.md。',
+  '3. 隐私铁律：isPrivate=true 的隐私项目默认折叠；严禁在普通会话中传 includePrivate=true 或 allowPrivate=true，必须经用户明确确认进入隐私会话后才可展开或编辑。',
+  '4. DDL 查重：study-courses 新增 DDL 必填 course；触发同名异日或标题包含软冲突时必须向用户确认是改期还是独立新建，禁止未经确认擅自传 force=true。',
+  '5. Git 只读边界：MCP 仅提供只读 allnota_git_status（默认忽略 paused 项目）；任何 fetch / pull --ff-only / 受控 push 均引导用户在 Web 看板（http://127.0.0.1:4390）人工确认执行。',
+].join('\n');
+
 const SUPPORTED_PROTOCOL_VERSIONS = new Set([
   '2024-11-05',
   '2025-03-26',
@@ -551,6 +560,7 @@ export function createMcpHandler(ctx, { logger } = {}) {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
+          instructions: MCP_SERVER_INSTRUCTIONS,
         },
       };
     }

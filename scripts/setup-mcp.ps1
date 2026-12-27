@@ -1,5 +1,6 @@
 ﻿param(
-    [switch]$WhatIf
+    [switch]$WhatIf,
+    [switch]$SkipSkill
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,9 +43,14 @@ $ConfigObj["mcpServers"] = $ServersObj
 
 $JsonOutput = ($ConfigObj | ConvertTo-Json -Depth 10) + "`n"
 
+$SkillSetupScript = Join-Path $PSScriptRoot "setup-skill.ps1"
+
 if ($WhatIf) {
     Write-Host "[WhatIf] 将写入: $ConfigPath"
     Write-Host $JsonOutput
+    if (-not $SkipSkill -and (Test-Path $SkillSetupScript)) {
+        & $SkillSetupScript -WhatIf
+    }
     exit 0
 }
 
@@ -59,4 +65,10 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 Write-Host "[OK] 已将 allnota MCP 写入 $ConfigPath"
 Write-Host "     command = $NodePath"
 Write-Host "     script  = $ServerScript"
+
+if (-not $SkipSkill -and (Test-Path $SkillSetupScript)) {
+    Write-Host ""
+    & $SkillSetupScript
+}
+
 Write-Host "提示：请重启或刷新 Antigravity MCP Servers 列表使其生效。"

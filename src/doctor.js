@@ -71,6 +71,91 @@ function checkMcpRegistration(ctx) {
   }
 }
 
+function normalizeLineEndings(text) {
+  return String(text || '').replace(/\r\n/g, '\n');
+}
+
+function checkSkillRegistration(ctx, options = {}) {
+  const sourceSkill = path.resolve(ctx.appRoot, 'skills', 'allnota', 'SKILL.md');
+  if (!fs.existsSync(sourceSkill)) {
+    return {
+      status: 'warn',
+      message: `仓库缺少 Skill 源文件（${sourceSkill}）`,
+    };
+  }
+
+  let sourceNormalized;
+  try {
+    sourceNormalized = normalizeLineEndings(fs.readFileSync(sourceSkill, 'utf8'));
+  } catch (err) {
+    return { status: 'error', message: `Skill 源文件读取失败：${err.message}` };
+  }
+
+  const customTarget = options.skillTargetPath || ctx.skillTargetPath;
+  const primaryTarget = customTarget
+    || path.join(os.homedir(), '.gemini', 'config', 'skills', 'allnota', 'SKILL.md');
+
+  const extraCandidates = customTarget
+    ? []
+    : [
+      { label: 'Claude', detectDir: path.join(os.homedir(), '.claude'), file: path.join(os.homedir(), '.claude', 'skills', 'allnota', 'SKILL.md') },
+      { label: 'Codex', detectDir: path.join(os.homedir(), '.codex'), file: path.join(os.homedir(), '.codex', 'skills', 'allnota', 'SKILL.md') },
+      { label: 'Agents', detectDir: path.join(os.homedir(), '.agents'), file: path.join(os.homedir(), '.agents', 'skills', 'allnota', 'SKILL.md') },
+    ];
+
+  if (!fs.existsSync(primaryTarget)) {
+    return {
+      status: 'warn',
+      message: `尚未安装全局 AllNota Skill（${primaryTarget}），可运行 scripts/setup-skill.ps1 安装`,
+    };
+  }
+
+  try {
+    const installed = normalizeLineEndings(fs.readFileSync(primaryTarget, 'utf8'));
+    if (installed !== sourceNormalized) {
+      return {
+        status: 'warn',
+        message: `全局 AllNota Skill 与仓库版本不一致（${primaryTarget}），建议运行 scripts/setup-skill.ps1 同步更新`,
+      };
+    }
+  } catch (err) {
+    return { status: 'error', message: `全局 Skill 读取失败：${err.message}` };
+  }
+
+  const syncedExtras = [];
+  const staleExtras = [];
+  for (const item of extraCandidates) {
+    if (!fs.existsSync(item.detectDir)) continue;
+    if (!fs.existsSync(item.file)) {
+      staleExtras.push(`${item.label}(未安装)`);
+      continue;
+    }
+    try {
+      const content = normalizeLineEndings(fs.readFileSync(item.file, 'utf8'));
+      if (content === sourceNormalized) {
+        syncedExtras.push(item.label);
+      } else {
+        staleExtras.push(`${item.label}(待更新)`);
+      }
+    } catch {
+      staleExtras.push(`${item.label}(读取失败)`);
+    }
+  }
+
+  const extraSummary = syncedExtras.length > 0 ? `；同步覆盖：${syncedExtras.join('/')}` : '';
+  if (staleExtras.length > 0) {
+    return {
+      status: 'warn',
+      message: `Antigravity Skill 已最新${extraSummary}；另有本机 Agent 待同步：${staleExtras.join('、')}（可运行 scripts/setup-skill.ps1）`,
+    };
+  }
+
+  return {
+    status: 'ok',
+    message: `全局 AllNota Skill 已同步且为最新 -> ${primaryTarget}${extraSummary}`,
+  };
+}
+
 export async function runDoctor(options = {}) {
   const ctx = createRuntimeContext(options);
   const checks = [];
@@ -214,7 +299,11 @@ export async function runDoctor(options = {}) {
   const mcpCheck = checkMcpRegistration(ctx);
   checks.push({ name: 'mcp_registration', ...mcpCheck });
 
-  // 10. 最近日志告警
+  // 10. 全局 Skill 同步检查（只读）
+  const skillCheck = checkSkillRegistration(ctx, options);
+  checks.push({ name: 'skill_registration', ...skillCheck });
+
+  // 11. 最近日志告警
   const recentAlerts = readRecentLogAlerts(ctx.logsDir, 20);
   checks.push({
     name: 'recent_log_alerts',

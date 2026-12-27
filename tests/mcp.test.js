@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
-import { createMcpHandler } from '../src/mcp-server.js';
+import { buildToolDefinitions, createMcpHandler, MCP_SERVER_INSTRUCTIONS } from '../src/mcp-server.js';
+import { runDoctor } from '../src/doctor.js';
 import { createRuntimeContext } from '../src/services/config.js';
 
 function makeTempCtx() {
@@ -36,6 +37,10 @@ test('MCP handler exposes all 9 tools with dynamic projectId enum and executes e
     });
     assert.equal(init.result.protocolVersion, '2025-03-26');
     assert.equal(init.result.serverInfo.name, 'allnota');
+    assert.equal(init.result.instructions, MCP_SERVER_INSTRUCTIONS);
+    assert.ok(init.result.instructions.includes('STATUS.md'));
+    assert.ok(init.result.instructions.includes('includePrivate=true'));
+    assert.ok(init.result.instructions.includes('allnota_git_status'));
 
     const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     assert.equal(list.result.tools.length, 9);
@@ -123,7 +128,67 @@ test('Real stdio child process outputs pure JSON-RPC frames on stdout without po
   assert.equal(responses.length, 3);
   assert.equal(responses[0].id, 10);
   assert.equal(responses[0].result.serverInfo.name, 'allnota');
+  assert.equal(typeof responses[0].result.instructions, 'string');
+  assert.ok(responses[0].result.instructions.length > 50);
   assert.equal(responses[1].id, 11);
   assert.equal(responses[1].result.tools.length, 9);
   assert.equal(responses[2].id, 12);
+});
+
+test('Repository SKILL.md follows standard frontmatter and documents all MCP tools', () => {
+  const { root, ctx } = makeTempCtx();
+  try {
+    const skillPath = path.resolve('skills', 'allnota', 'SKILL.md');
+    assert.ok(fs.existsSync(skillPath), 'skills/allnota/SKILL.md must exist');
+    const content = fs.readFileSync(skillPath, 'utf8');
+    assert.match(content, /^---\r?\nname:\s*allnota\r?\ndescription:/);
+
+    const toolNames = buildToolDefinitions(ctx).map((t) => t.name);
+    for (const toolName of toolNames) {
+      assert.ok(content.includes(toolName), `SKILL.md should document MCP tool: ${toolName}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Doctor skill_registration detects missing, synced, and drifted SKILL.md states', async () => {
+  const { root, ctx } = makeTempCtx();
+  try {
+    const repoSkill = path.resolve('skills', 'allnota', 'SKILL.md');
+    const appSkill = path.join(root, 'skills', 'allnota', 'SKILL.md');
+    fs.mkdirSync(path.dirname(appSkill), { recursive: true });
+    fs.copyFileSync(repoSkill, appSkill);
+
+    const installedTarget = path.join(root, 'fake-home-skill', 'SKILL.md');
+
+    const missingReport = await runDoctor({
+      appRoot: root,
+      dataDir: ctx.dataDir,
+      skillTargetPath: installedTarget,
+    });
+    const missingCheck = missingReport.checks.find((c) => c.name === 'skill_registration');
+    assert.equal(missingCheck.status, 'warn');
+
+    fs.mkdirSync(path.dirname(installedTarget), { recursive: true });
+    fs.copyFileSync(appSkill, installedTarget);
+    const syncedReport = await runDoctor({
+      appRoot: root,
+      dataDir: ctx.dataDir,
+      skillTargetPath: installedTarget,
+    });
+    const syncedCheck = syncedReport.checks.find((c) => c.name === 'skill_registration');
+    assert.equal(syncedCheck.status, 'ok');
+
+    fs.writeFileSync(installedTarget, '# outdated skill\n', 'utf8');
+    const driftedReport = await runDoctor({
+      appRoot: root,
+      dataDir: ctx.dataDir,
+      skillTargetPath: installedTarget,
+    });
+    const driftedCheck = driftedReport.checks.find((c) => c.name === 'skill_registration');
+    assert.equal(driftedCheck.status, 'warn');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

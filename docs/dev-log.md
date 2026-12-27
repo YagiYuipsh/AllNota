@@ -6,6 +6,19 @@
 
 ---
 
+## DEV-012 · 2026-12-27 · 跨 Agent 标准 Skill（`skills/allnota/SKILL.md`）、MCP 协议 `instructions` 与多 Agent 一键同步脚本
+
+- **开发代号**：`DEV-012`
+- **关联分支**：`feat/DEV-012-agent-skill-and-mcp-instructions`
+- **需求背景**：AllNota MCP 工具在多数 Agent 中按需懒加载，跨项目新会话时 Agent 缺乏主动触发意识，且工具 Schema 无法完整传达交接篇幅边界、隐私项目二次确认、DDL 查重交互与 Git 只读边界等核心规约；同时用户本机与双机可能混用多个 Agent（Antigravity、Claude Code、Codex 等），需要同时在协议层与 Skill 层提供通用、可同步的使用指南。
+- **核心改动**：
+  1. `src/mcp-server.js`：导出 `MCP_SERVER_INSTRUCTIONS` 并在 `initialize` 握手响应的 `result.instructions` 中返回精简高密度使用契约，使任意支持 MCP 协议的 Agent 连接后自动获得核心边界提示。
+  2. `skills/allnota/SKILL.md`：以开放标准 `SKILL.md` 格式在仓库内维护单一事实来源，涵盖高命中触发描述、核心红线、9 个 MCP 工具速查表、6 类高频场景 SOP 与错误码处理指南。
+  3. `scripts/setup-skill.ps1` & `scripts/setup-mcp.ps1`：新增跨 Agent Skill 安装脚本（始终同步至 Antigravity `~/.gemini/config/skills/allnota/SKILL.md`，并自动探测本机已存在的 `~/.claude`、`~/.codex`、`~/.agents` 目录一并同步，支持 `-WhatIf` / `-Targets`）；`setup-mcp.ps1` 默认串联执行 Skill 同步（提供 `-SkipSkill` 开关），双机拉取代码后一条命令完成 MCP + Skill 部署。
+  4. `src/doctor.js`、`README.md`、`docs/architecture.md` & `tests/mcp.test.js`：自检新增第 11 项 `skill_registration`（校验本机 Skill 是否安装且与仓库最新版本一致）；单测新增 MCP `initialize.instructions` 校验及 `SKILL.md` 与 9 个 MCP 工具名的自动一致性校验。
+
+---
+
 ## DEV-011 · 2026-12-27 · 受控 Git 快进推送（单仓确认 + 多选勾选按序批量 Push + 脏数据强提醒与失败归因日志）
 
 - **开发代号**：`DEV-011`

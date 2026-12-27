@@ -20,8 +20,8 @@ flowchart TB
   subgraph EntryProcesses["进程入口层 (零第三方依赖 Node.js >= 20)"]
     LauncherCLI["启动器 src/launcher-cli.js (探活防重 + 5s 非阻塞自更新 + 后台守护)"]
     WebServer["Web 服务 src/server.js (静态无缓存分发 + Session Token 注入 + REST API)"]
-    McpServer["MCP 服务 src/mcp-server.js (9 个动态工具 + stdout 纯净通道保护)"]
-    DoctorCLI["自检工具 src/doctor.js (10 项环境 / 数据完整性 / 端口 / 日志诊断)"]
+    McpServer["MCP 服务 src/mcp-server.js (9 个动态工具 + initialize.instructions + stdout 纯净通道)"]
+    DoctorCLI["自检工具 src/doctor.js (11 项环境 / MCP / Skill / 数据完整性 / 端口 / 日志诊断)"]
   end
 
   subgraph CoreServices["共享核心服务层 (src/services/*)"]
@@ -310,16 +310,19 @@ AllNota/
 │   └── academic-meta.json        # 默认课程忽略目录正则与外链结构
 ├── docs/
 │   ├── architecture.md           # 系统架构图、模块拓扑、数据解耦与安全边界文档（本文档）
-│   ├── dev-log.md                # 功能迭代演进档案（DEV-001 ~ DEV-010+）
+│   ├── dev-log.md                # 功能迭代演进档案（DEV-001 ~ DEV-012+）
 │   └── troubleshooting-log.md    # 历史故障排查与修复档案（TS-XXX）
+├── skills/
+│   └── allnota/SKILL.md          # 跨 Agent 标准使用手册与工作流（单一事实来源，兼容 Antigravity/Claude/Codex 等）
 ├── scripts/
-│   ├── setup-mcp.ps1             # 一键注册本机 AllNota Stdio MCP 至全局 mcp_config.json
+│   ├── setup-mcp.ps1             # 一键注册本机 AllNota Stdio MCP 并联动同步跨 Agent Skill
+│   ├── setup-skill.ps1           # 将 skills/allnota/SKILL.md 同步至本机 Antigravity 及已探测的其他 Agent 目录
 │   └── sync-data.ps1             # 数据解耦后的兼容指引与代码仓状态检查脚本
 ├── src/
 │   ├── launcher-cli.js           # 进程探活、5s 非阻塞代码拉取、后台静默拉起 server.js
 │   ├── server.js                 # 本地 127.0.0.1 HTTP 服务、静态无缓存分发与 REST API
-│   ├── mcp-server.js             # 内置 Stdio JSON-RPC 2.0 MCP Server（9 个动态 Schema 工具）
-│   ├── doctor.js                 # 10 项运行环境、路径映射、JSON 完整性与日志告警自检
+│   ├── mcp-server.js             # 内置 Stdio JSON-RPC 2.0 MCP Server（9 个动态工具 + initialize.instructions）
+│   ├── doctor.js                 # 11 项运行环境、路径映射、MCP/Skill 同步、JSON 完整性与日志告警自检
 │   ├── services/                 # 12 个零外部依赖核心服务模块（人机共用）
 │   └── public/                   # 零构建模块化前端（index.html + 原生 ESM + 分层双主题 CSS）
 │       ├── js/                   # app.js 路由、api.js、core/* 核心状态与动作、modals/* 共享弹窗

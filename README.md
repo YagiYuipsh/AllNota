@@ -6,7 +6,7 @@
 
 ## 核心能力
 
-- **人机同源**：Web 看板（默认 `http://127.0.0.1:4390`，支持白天/黑夜模式切换与一键安装为 PWA）与内置 Stdio MCP Server（9 个工具）共用同一套 `src/services/*` 与同一个 `dataDir`。
+- **人机同源**：Web 看板（默认 `http://127.0.0.1:4390`，支持白天/黑夜模式切换与一键安装为 PWA）与内置 Stdio MCP Server（9 个工具 + `initialize.instructions` 协议内嵌契约 + 跨 Agent 标准 `skills/allnota/SKILL.md`）共用同一套 `src/services/*` 与同一个 `dataDir`。
 - **一记录一文件 + 云盘友好原子写入**：`<dataDir>/projects/<projectId>/{handoffs,deadlines,inbox}/` 与 `_unsorted/inbox/` 下每条记录独立存为北京时间 `YYYYMMDD-HHMMSS_<machine>_<6hex>.json`（东八区 `+08:00`），附带 `EPERM/EBUSY` 指数退避重试，天然防云盘文件锁与双机撞名冲突。
 - **隐私布尔隔离**：`isPrivate: true` 的个人板块默认在 MCP 与网页折叠隐藏；只有明确确认进入隐私会话后才展开详情。
 - **项目 `active / paused` 免打扰开关**：设为 `paused` 后自动静默该项目的 Git 提醒、一键拉取与全局 DDL 提醒（与文件夹物理位置无关）。
@@ -33,8 +33,11 @@ node src/doctor.js
 # 3. 运行全套零依赖单元测试
 node --test tests/*.test.js
 
-# 4. 将本机 AllNota MCP 注册到 ~/.gemini/config/mcp_config.json
+# 4. 将本机 AllNota MCP 注册到 ~/.gemini/config/mcp_config.json，并同步跨 Agent Skill
 powershell -ExecutionPolicy Bypass -File scripts/setup-mcp.ps1
+
+# 5. 仅同步跨 Agent Skill（默认同步 Antigravity，并自动探测本机已有的 Claude Code / Codex / .agents 目录）
+powershell -ExecutionPolicy Bypass -File scripts/setup-skill.ps1
 ```
 
 ## Google Drive 双机同步配置指南
