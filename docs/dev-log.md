@@ -6,6 +6,20 @@
 
 ---
 
+## DEV-009 · 2026-12-27 · 本机无目录时的优雅降级、卡片快捷绑定与 `git clone` 指引
+
+- **开发代号**：`DEV-009`
+- **关联分支**：`feat/DEV-009-missing-dir-graceful-ux`
+- **需求背景**：在多设备协作场景下，当某项目尚未在当前电脑克隆、或已标记为「本机无此项目」时，概览卡片仍显示会触发 404 的文档预览按钮，且缺少一键绑定本机目录、一键标记无此项目与直接复制 `git clone <repoUrl>` 命令的快捷入口。
+- **核心改动**：
+  1. `src/services/git-scanner.js`：细化仓库不可用原因（区分 `dir_not_found` 与 `not_git_repo`），在 `summary` 增加 `missingRepos` 统计；`pullAllManagedReposFfOnly` 对缺失目录提前优雅返回 `missing_dir` 而不触发底层 Git 报错。
+  2. `src/public/js/core/actions.js`：新增 `buildGitCloneCommand`、`quickBindProjectLocalPath`（直连系统目录选择器并热更新本机 `projectOverrides`）与 `quickMarkProjectNotPresent`（一键静默跳过本机扫描且不改共享 `workspace.json`）。
+  3. `src/public/pages/overview/domains-grid.js` & `src/public/pages/overview/overview.css`：无本地目录时自动隐藏文档预览按钮避免 404；按 `localNotPresent` / 目录未找到状态展示温和的「☁️ 仅云端记录」「☁️ 本机未关联目录」徽章，提供「🔗 绑定本机目录」与「📋 复制 clone 命令」快捷入口（隐私折叠状态下严格不暴露路径与远端地址）。
+  4. `src/public/pages/sync/index.js`、`src/public/js/modals/settings-modal.js` & `src/public/styles.css`：同步中心缺失目录卡片升级为温和提示并支持一键「🔗 绑定本机目录」「🚫 本机无此项目」「📋 复制 git clone」；设置弹窗支持 `focusProjectId` / `focusField` 自动滚动高亮定位。
+  5. `tests/missing-dir-ux.test.js`：补充缺失目录细分状态、批量拉取优雅降级与前端降级交互回归单元测试。
+
+---
+
 ## DEV-008 · 2026-12-27 · 项目新增与编辑管理（Web 看板、HTTP API 与 MCP 工具，支持可选 `repoUrl`）
 
 - **开发代号**：`DEV-008`

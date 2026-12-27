@@ -58,6 +58,16 @@
   background: var(--bg-card);
 }
 
+.project-card.project-cloud-only {
+  border-style: dashed;
+  background: var(--bg-canvas);
+}
+
+.project-card.project-cloud-only:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-card);
+}
+
 .project-card.project-paused {
   opacity: 0.56;
   border-style: dashed;

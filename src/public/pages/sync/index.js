@@ -1,5 +1,12 @@
 import { apiRequest, escapeHtml, formatShortTime } from '../../js/api.js';
-import { loadGitStatus, toggleProjectStatus } from '../../js/core/actions.js';
+import {
+  buildGitCloneCommand,
+  copyGitCloneCommand,
+  loadGitStatus,
+  quickBindProjectLocalPath,
+  quickMarkProjectNotPresent,
+  toggleProjectStatus,
+} from '../../js/core/actions.js';
 import { state, subscribeState } from '../../js/core/state.js';
 import { openPathInExplorer, showToast } from '../../js/core/ui.js';
 import { openSettingsModal } from '../../js/modals/settings-modal.js';
@@ -39,6 +46,7 @@ export function renderSyncPage() {
 
   const pausedCount = state.gitStatus.summary?.pausedCount || 0;
   const notPresentCount = state.gitStatus.summary?.notPresentCount || 0;
+  const missingCount = state.gitStatus.summary?.missingRepos || 0;
   const subEl = document.getElementById('sync-subtitle');
   const isExternalData = Boolean(state.bootstrap?.machine?.isExternalDataDir);
   if (subEl) {
@@ -46,6 +54,7 @@ export function renderSyncPage() {
       ? '个人数据由外部云盘目录自动同步'
       : '个人数据存本机不入 Git，可在「⚙ 设置」接入 Google Drive';
     const skipParts = [];
+    if (missingCount > 0) skipParts.push(`有 ${missingCount} 个活跃仓本机未关联目录`);
     if (notPresentCount > 0) skipParts.push(`已跳过 ${notPresentCount} 个本机无此项目`);
     if (pausedCount > 0) skipParts.push(`已忽略 ${pausedCount} 个暂停项目`);
     subEl.textContent = skipParts.length > 0
@@ -63,22 +72,37 @@ export function renderSyncPage() {
     return;
   }
 
+  const repoMap = new Map(repos.map((r) => [r.id, r]));
+
   listEl.innerHTML = repos.map((r) => {
+    const redacted = Boolean(r.isPrivate) && !state.includePrivate;
+
     if (!r.available) {
+      const isMissingDir = r.missingReason === 'dir_not_found';
+      const cloneCmd = !redacted ? buildGitCloneCommand(r.repoUrl) : '';
+      const badgeCls = isMissingDir ? 'badge-warn' : 'badge-danger';
+      const badgeLabel = isMissingDir ? '☁️ 本机未找到目录' : escapeHtml(r.error || '不可用');
       return `
         <div class="repo-card">
           <div class="repo-top">
             <div>
               <div class="record-title-row">
                 <strong>${escapeHtml(r.name)}</strong>
-                <span class="badge badge-danger">${escapeHtml(r.error || '不可用')}</span>
+                <span class="badge ${badgeCls}">${badgeLabel}</span>
+                ${redacted ? '<span class="badge badge-neutral">🔒 隐私域已折叠</span>' : ''}
               </div>
-              <div class="record-meta" style="margin-top:3px;">本地预期路径：${escapeHtml(r.repoPath)}</div>
-              ${r.repoUrl ? `<div class="record-meta" style="margin-top:2px;">远端克隆地址：<code>${escapeHtml(r.repoUrl)}</code></div>` : ''}
+              ${redacted
+                ? '<div class="record-meta" style="margin-top:3px;">🔒 隐私仓库路径与克隆地址已折叠（点击左侧「隐私已折叠」解锁后可查看或绑定本机目录）</div>'
+                : `
+                  <div class="record-meta" style="margin-top:3px;">本地预期路径：${escapeHtml(r.repoPath)}</div>
+                  ${cloneCmd ? `<div class="record-meta" style="margin-top:2px;">克隆指引：<code>${escapeHtml(cloneCmd)}</code></div>` : ''}
+                `}
             </div>
             <div class="row-actions">
-              ${r.repoUrl ? `<button class="btn btn-xs" data-copy-repo-url="${escapeHtml(r.repoUrl)}">📋 复制克隆地址</button>` : ''}
-              <button class="btn btn-xs" data-open-settings="1">⚙ 配置本机路径 / 标记无此项目</button>
+              ${(!redacted && !r.isAllNotaSelf) ? `<button class="btn btn-xs btn-primary" data-sync-bind="${escapeHtml(r.id)}">🔗 绑定本机目录</button>` : ''}
+              ${cloneCmd ? `<button class="btn btn-xs" data-copy-clone-cmd="${escapeHtml(r.repoUrl)}">📋 复制 git clone</button>` : ''}
+              ${!r.isAllNotaSelf ? `<button class="btn btn-xs btn-ghost" data-sync-not-present="${escapeHtml(r.id)}" title="在本机静默跳过此仓库，不影响另一台设备的 active 状态">🚫 本机无此项目</button>` : ''}
+              ${!redacted ? `<button class="btn btn-xs btn-ghost" data-open-settings-project="${escapeHtml(r.id)}">⚙ 设置</button>` : ''}
             </div>
           </div>
         </div>
@@ -112,9 +136,13 @@ export function renderSyncPage() {
               ${badges}
             </div>
             <div class="record-meta" style="margin-top:3px;">
-              ${escapeHtml(r.repoPath)}
-              ${r.headShort ? ` · 最新提交 ${escapeHtml(r.headShort)} (${escapeHtml(formatShortTime(r.lastCommitAt))}) ${escapeHtml(r.lastCommitSubject || '')}` : ''}
-              ${r.repoUrl ? ` · 远端: ${escapeHtml(r.repoUrl)}` : ''}
+              ${redacted
+                ? `🔒 隐私仓库路径与提交说明已折叠${r.headShort ? ` · HEAD ${escapeHtml(r.headShort)} (${escapeHtml(formatShortTime(r.lastCommitAt))})` : ''}`
+                : `
+                  ${escapeHtml(r.repoPath)}
+                  ${r.headShort ? ` · 最新提交 ${escapeHtml(r.headShort)} (${escapeHtml(formatShortTime(r.lastCommitAt))}) ${escapeHtml(r.lastCommitSubject || '')}` : ''}
+                  ${r.repoUrl ? ` · 远端: ${escapeHtml(r.repoUrl)}` : ''}
+                `}
             </div>
           </div>
           <div class="row-actions">
@@ -124,12 +152,12 @@ export function renderSyncPage() {
               <button class="btn btn-xs" data-fetch-repo="${escapeHtml(r.id)}">🔄 Fetch</button>
               <button class="btn btn-xs btn-primary" data-pull-repo="${escapeHtml(r.id)}">⬇️ Pull (--ff-only)</button>
             `}
-            ${r.repoUrl ? `<button class="btn btn-xs btn-ghost" data-copy-repo-url="${escapeHtml(r.repoUrl)}" title="复制登记的 Git 远端地址">📋 远端</button>` : ''}
+            ${(!redacted && r.repoUrl) ? `<button class="btn btn-xs btn-ghost" data-copy-repo-url="${escapeHtml(r.repoUrl)}" title="复制登记的 Git 远端地址">📋 远端</button>` : ''}
             ${r.isAllNotaSelf ? '<button class="btn btn-xs" data-open-datadir="1">📁 数据目录</button>' : ''}
-            <button class="btn btn-xs" data-open-repo="${escapeHtml(r.repoPath)}">📂 打开目录</button>
+            ${!redacted ? `<button class="btn btn-xs" data-open-repo="${escapeHtml(r.repoPath)}">📂 打开目录</button>` : ''}
           </div>
         </div>
-        ${(!r.isPaused && r.dirtyPreview?.length > 0) ? `<div class="dirty-files-box">${r.dirtyPreview.map(escapeHtml).join('\n')}</div>` : ''}
+        ${(!redacted && !r.isPaused && r.dirtyPreview?.length > 0) ? `<div class="dirty-files-box">${r.dirtyPreview.map(escapeHtml).join('\n')}</div>` : ''}
       </div>
     `;
   }).join('');
@@ -171,8 +199,23 @@ export function renderSyncPage() {
   listEl.querySelectorAll('[data-resume-repo]').forEach((btn) => {
     btn.onclick = () => toggleProjectStatus(btn.dataset.resumeRepo, 'active');
   });
-  listEl.querySelectorAll('[data-open-settings]').forEach((btn) => {
-    btn.onclick = () => openSettingsModal();
+  listEl.querySelectorAll('[data-open-settings-project]').forEach((btn) => {
+    btn.onclick = () => openSettingsModal({ focusProjectId: btn.dataset.openSettingsProject });
+  });
+  listEl.querySelectorAll('[data-sync-bind]').forEach((btn) => {
+    btn.onclick = () => {
+      const repo = repoMap.get(btn.dataset.syncBind);
+      if (repo) quickBindProjectLocalPath(repo, { triggerBtn: btn, bindTarget: 'repo' });
+    };
+  });
+  listEl.querySelectorAll('[data-sync-not-present]').forEach((btn) => {
+    btn.onclick = () => {
+      const repo = repoMap.get(btn.dataset.syncNotPresent);
+      if (repo) quickMarkProjectNotPresent(repo, { triggerBtn: btn });
+    };
+  });
+  listEl.querySelectorAll('[data-copy-clone-cmd]').forEach((btn) => {
+    btn.onclick = () => copyGitCloneCommand(btn.dataset.copyCloneCmd);
   });
   listEl.querySelectorAll('[data-copy-repo-url]').forEach((btn) => {
     btn.onclick = async () => {
@@ -205,8 +248,16 @@ export function initSyncPage() {
     btn.disabled = true;
     try {
       const res = await apiRequest('/api/git/pull', { method: 'POST', body: { all: true } });
-      const failed = (res.results || []).filter((r) => !r.ok);
-      showToast(failed.length === 0 ? '全部活跃仓已检查/快进更新完毕' : `有 ${failed.length} 个仓库需手动检查`);
+      const results = res.results || [];
+      const missing = results.filter((r) => r.action === 'missing_dir');
+      const otherFailed = results.filter((r) => !r.ok && r.action !== 'missing_dir');
+      if (otherFailed.length === 0 && missing.length === 0) {
+        showToast('全部活跃仓已检查/快进更新完毕');
+      } else if (otherFailed.length === 0) {
+        showToast(`其余活跃仓已更新；另有 ${missing.length} 个项目本机未找到目录，可绑定或标为无此项目`);
+      } else {
+        showToast(`有 ${otherFailed.length} 个仓库需手动检查${missing.length > 0 ? `，另有 ${missing.length} 个本机未找到目录` : ''}`);
+      }
       await loadGitStatus(true);
     } catch (err) {
       showToast(`批量拉取失败: ${err.message}`);
@@ -216,7 +267,7 @@ export function initSyncPage() {
   };
 
   subscribeState((topic) => {
-    if ((topic === 'git' || topic === 'bootstrap') && state.activeTab === 'sync') {
+    if ((topic === 'git' || topic === 'bootstrap' || topic === 'privacy') && state.activeTab === 'sync') {
       renderSyncPage();
     }
   });

@@ -100,7 +100,7 @@ function renderProjectOverrideRows(projects, overrides, defaultFallbackDir = '')
   }).join('');
 }
 
-export function openSettingsModal() {
+export function openSettingsModal({ focusProjectId = null, focusField = null } = {}) {
   const m = state.bootstrap?.machine || {};
   const projects = state.bootstrap?.workspace?.projects || [];
   const overrides = m.projectOverrides || {};
@@ -183,6 +183,21 @@ export function openSettingsModal() {
   `, (body) => {
     body.querySelector('#btn-modal-open-datadir').onclick = () => openPathInExplorer({ openDataDir: true });
     bindDirectoryPickers(body);
+
+    if (focusField === 'academicRoot') {
+      const acadInput = body.querySelector('#cfg-academic');
+      acadInput?.focus();
+      acadInput?.select();
+    } else if (focusProjectId) {
+      const targetRow = Array.from(body.querySelectorAll('[data-override-project]'))
+        .find((el) => el.dataset.overrideProject === focusProjectId);
+      if (targetRow) {
+        targetRow.classList.add('override-highlight');
+        targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const input = targetRow.querySelector('input[type="text"]');
+        if (input && !input.disabled) input.focus();
+      }
+    }
 
     body.querySelectorAll('[data-ov-not-present]').forEach((chk) => {
       chk.onchange = () => {

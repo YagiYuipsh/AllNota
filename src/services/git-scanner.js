@@ -99,6 +99,7 @@ export function getManagedRepos(ctx, { includePaused = false } = {}) {
       domain: proj.domain,
       projectStatus: proj.status || 'active',
       isPaused,
+      isPrivate: Boolean(proj.isPrivate),
       priority: proj.syncPriority || 99,
       isAllNotaSelf: proj.id === 'allnota',
       repoPath,
@@ -120,11 +121,22 @@ function getLatestHandoffMeta(ctx, projectId) {
 }
 
 async function inspectSingleRepo(ctx, repo, { logger } = {}) {
-  if (!fs.existsSync(repo.repoPath) || !fs.existsSync(path.join(repo.repoPath, '.git'))) {
+  if (!fs.existsSync(repo.repoPath)) {
     return {
       ...repo,
       available: false,
-      error: '目录不存在或不是独立的 Git 仓库',
+      missingReason: 'dir_not_found',
+      error: '本机尚未找到该目录（未克隆或路径不同）',
+      scannedAt: formatBeijingISO(),
+    };
+  }
+  if (!fs.existsSync(path.join(repo.repoPath, '.git'))) {
+    return {
+      ...repo,
+      available: false,
+      missingReason: 'not_git_repo',
+      error: '目录存在，但不是独立的 Git 仓库',
+      scannedAt: formatBeijingISO(),
     };
   }
 
@@ -213,6 +225,7 @@ async function getRepoStatusCached(ctx, repo, { forceRefresh = false, logger } =
     const cached = statusCache.get(repo.id);
     const sameTarget = cached
       && cached.data?.repoPath === repo.repoPath
+      && cached.data?.repoUrl === repo.repoUrl
       && Boolean(cached.data?.isPaused) === Boolean(repo.isPaused);
     if (cached && sameTarget && now - cached.ts < CACHE_TTL_MS) {
       logger?.debug('git_status_cache_hit', { repoId: repo.id });
@@ -251,6 +264,7 @@ export async function scanManagedRepos(ctx, { forceRefresh = false, includePause
     total: activeRepos.length,
     pausedCount: includePaused ? repos.filter((r) => r.isPaused).length : pausedSkippedCount,
     notPresentCount,
+    missingRepos: activeRepos.filter((r) => !r.available).length,
     dirtyRepos: activeRepos.filter((r) => r.available && r.dirtyCount > 0).length,
     aheadRepos: activeRepos.filter((r) => r.available && r.ahead > 0).length,
     behindRepos: activeRepos.filter((r) => r.available && r.behind > 0).length,
@@ -272,8 +286,24 @@ function findManagedRepoOrThrow(ctx, repoId) {
   return found;
 }
 
+function assertManagedRepoAvailableOnDisk(repo) {
+  if (!fs.existsSync(repo.repoPath)) {
+    const err = new Error(`本机尚未找到仓库 "${repo.name}" 的目录（${repo.repoPath}），请先绑定本机路径或标记为本机无此项目`);
+    err.code = 'REPO_DIR_NOT_FOUND';
+    err.status = 400;
+    throw err;
+  }
+  if (!fs.existsSync(path.join(repo.repoPath, '.git'))) {
+    const err = new Error(`目录存在但不是独立的 Git 仓库: ${repo.repoPath}`);
+    err.code = 'NOT_GIT_REPO';
+    err.status = 400;
+    throw err;
+  }
+}
+
 export async function fetchManagedRepo(ctx, repoId, { logger } = {}) {
   const repo = findManagedRepoOrThrow(ctx, repoId);
+  assertManagedRepoAvailableOnDisk(repo);
   await runGitAsync(repo.repoPath, ['fetch', '--prune'], { timeoutMs: 25000, logger, repoId: repo.id });
   clearGitStatusCache(repo.id);
   const status = await getRepoStatusCached(ctx, repo, { forceRefresh: true, logger });
@@ -282,6 +312,7 @@ export async function fetchManagedRepo(ctx, repoId, { logger } = {}) {
 
 export async function pullManagedRepoFfOnly(ctx, repoId, { logger } = {}) {
   const repo = findManagedRepoOrThrow(ctx, repoId);
+  assertManagedRepoAvailableOnDisk(repo);
   try {
     const res = await runGitAsync(
       repo.repoPath,
@@ -306,10 +337,30 @@ export async function pullManagedRepoFfOnly(ctx, repoId, { logger } = {}) {
 }
 
 export async function pullAllManagedReposFfOnly(ctx, { logger } = {}) {
-  // 批量开机拉取严格跳过所有 paused 项目仓库
+  // 批量开机拉取严格跳过所有 paused 与 notPresent 项目仓库，并对本机缺失目录优雅返回
   const managed = getManagedRepos(ctx, { includePaused: false });
   const results = [];
   for (const repo of managed) {
+    if (!fs.existsSync(repo.repoPath)) {
+      results.push({
+        repoId: repo.id,
+        name: repo.name,
+        ok: false,
+        action: 'missing_dir',
+        error: '本机未找到该目录（可在同步中心绑定本机路径或标为本机无此项目）',
+      });
+      continue;
+    }
+    if (!fs.existsSync(path.join(repo.repoPath, '.git'))) {
+      results.push({
+        repoId: repo.id,
+        name: repo.name,
+        ok: false,
+        action: 'not_git_repo',
+        error: '目录存在但不是独立的 Git 仓库',
+      });
+      continue;
+    }
     try {
       await runGitAsync(repo.repoPath, ['fetch', '--prune'], { timeoutMs: 20000, logger, repoId: repo.id });
       const current = await inspectSingleRepo(ctx, repo, { logger });

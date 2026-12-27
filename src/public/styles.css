@@ -841,6 +841,11 @@ textarea:focus {
   border-style: dashed;
 }
 
+.override-row.override-highlight {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-ring);
+}
+
 .override-row-top {
   display: flex;
   justify-content: space-between;
