@@ -6,6 +6,17 @@
 
 ---
 
+## DEV-010 · 2026-12-27 · 项目全景架构文档与多维 Mermaid 架构图（`docs/architecture.md`）
+
+- **开发代号**：`DEV-010`
+- **关联分支**：`feat/DEV-010-project-architecture-doc`
+- **需求背景**：随着 `DEV-001` 至 `DEV-009` 演进（外部云盘 `dataDir` 解耦、前端零构建模块化、统一运行时校验与防软链逃逸、本机路径覆写、项目增改 CRUD 与缺失目录优雅降级），需要在 `docs/` 下沉淀一份系统完整的架构图文档，直观呈现各层职责、数据拓扑与安全边界。
+- **核心改动**：
+  1. `docs/architecture.md`：新增系统架构与模块拓扑文档，包含系统全景架构图（人机同源与代码/数据双轨同步）、前端零构建 ESM 模块依赖图、后端 12 个 `src/services/*` 服务拓扑与职责表、数据解耦存储与四级本地路径解析流程图、HTTP/Explorer 安全防线时序图及 HTTP API / 9 个 MCP 工具全景对照表。
+  2. `AGENTS.md` & `data.example/workspace.json`：在必读文档索引与 `allnota` 默认预览文档列表中补充 `docs/architecture.md`。
+
+---
+
 ## DEV-009 · 2026-12-27 · 本机无目录时的优雅降级、卡片快捷绑定与 `git clone` 指引
 
 - **开发代号**：`DEV-009`

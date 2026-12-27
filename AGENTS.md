@@ -7,6 +7,7 @@
 ## Required reading
 
 - 项目概览与命令：`README.md`
+- 系统架构与模块拓扑：`docs/architecture.md`
 - 功能演进档案（`DEV-XXX`）：`docs/dev-log.md`
 - 历史故障与排障档案（`TS-XXX`）：`docs/troubleshooting-log.md`
 

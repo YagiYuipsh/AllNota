@@ -34,6 +34,7 @@
       "syncPriority": 1,
       "docs": [
         "AGENTS.md",
+        "docs/architecture.md",
         "docs/troubleshooting-log.md",
         "README.md"
       ],
