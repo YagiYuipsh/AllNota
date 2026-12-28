@@ -5,162 +5,150 @@ import { resolveAndValidateAllowedPath } from './security.js';
 import { assertOptionalString, createValidationError, LIMITS } from './validator.js';
 
 let inFlightPickerPromise = null;
+let activePickerPid = null;
 
 // Windows 现代资源管理器风格文件夹选择对话框（Vista+ IFileOpenDialog FOS_PICKFOLDERS，异常时自动降级 WinForms FolderBrowserDialog）。
-// 动态参数全部经环境变量传入，脚本本体为纯静态常量，彻底杜绝任何命令/引号注入。
+// 通过 Win32 SetTimer + SetWindowPos(HWND_TOPMOST) + AttachThreadInput 突破后台无窗口守护进程的前台锁，
+// 确保弹窗必定置顶、居中于当前前台显示器并在任务栏可见；动态参数全部经环境变量传入，脚本本体为纯静态常量。
 export const WIN_FOLDER_PICKER_PS_SCRIPT = `
-$ProgressPreference = 'SilentlyContinue'
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference='SilentlyContinue'
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
-
-$csCode = @'
+$cs=@'
 using System;
 using System.Runtime.InteropServices;
-
-namespace AllNotaNative {
-  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
-  internal class FileOpenDialogRCW {}
-
-  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  internal interface IFileOpenDialog {
-    [PreserveSig] int Show([In] IntPtr parent);
-    void SetFileTypes();
-    void SetFileTypeIndex();
-    void GetFileTypeIndex();
-    void Advise();
-    void Unadvise();
-    void SetOptions([In] uint fos);
-    void GetOptions(out uint pfos);
-    void SetDefaultFolder([In, MarshalAs(UnmanagedType.Interface)] IShellItem psi);
-    void SetFolder([In, MarshalAs(UnmanagedType.Interface)] IShellItem psi);
-    void GetFolder(out IShellItem ppsi);
-    void GetCurrentSelection(out IShellItem ppsi);
-    void SetFileName([In, MarshalAs(UnmanagedType.LPWStr)] string pszName);
-    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
-    void SetTitle([In, MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
-    void SetOkButtonLabel([In, MarshalAs(UnmanagedType.LPWStr)] string pszText);
-    void SetFileNameLabel([In, MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
-    void GetResult(out IShellItem ppsi);
-  }
-
-  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  internal interface IShellItem {
-    void BindToHandler();
-    void GetParent();
-    void GetDisplayName([In] uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
-    void GetAttributes();
-    void Compare();
-  }
-
-  public static class FolderPicker {
-    private const uint FOS_PICKFOLDERS = 0x00000020;
-    private const uint FOS_FORCEFILESYSTEM = 0x00000040;
-    private const uint FOS_NOCHANGEDIR = 0x00000008;
-    private const uint FOS_PATHMUSTEXIST = 0x00000800;
-    private const uint SIGDN_FILESYSPATH = 0x80058000;
-    private const int ERROR_CANCELLED_HR = unchecked((int)0x800704C7);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
-    private static extern int SHCreateItemFromParsingName(
-      string pszPath,
-      IntPtr pbc,
-      [MarshalAs(UnmanagedType.LPStruct)] Guid riid,
-      out IShellItem ppv
-    );
-
-    public static bool VerifyComReady() {
-      var dlg = (IFileOpenDialog)(new FileOpenDialogRCW());
-      Marshal.ReleaseComObject(dlg);
-      return true;
-    }
-
-    public static string Show(IntPtr ownerHwnd, string title, string initialDir) {
-      var dlg = (IFileOpenDialog)(new FileOpenDialogRCW());
-      try {
-        uint options;
-        dlg.GetOptions(out options);
-        dlg.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST);
-        if (!string.IsNullOrWhiteSpace(title)) {
-          dlg.SetTitle(title);
-        }
-        if (!string.IsNullOrWhiteSpace(initialDir)) {
-          IShellItem initItem;
-          int hrInit = SHCreateItemFromParsingName(initialDir, IntPtr.Zero, typeof(IShellItem).GUID, out initItem);
-          if (hrInit == 0 && initItem != null) {
-            dlg.SetFolder(initItem);
-            Marshal.ReleaseComObject(initItem);
-          }
-        }
-        int hr = dlg.Show(ownerHwnd);
-        if (hr == ERROR_CANCELLED_HR) {
-          return "";
-        }
-        if (hr != 0) {
-          Marshal.ThrowExceptionForHR(hr);
-        }
-        IShellItem resultItem;
-        dlg.GetResult(out resultItem);
-        string selectedPath;
-        resultItem.GetDisplayName(SIGDN_FILESYSPATH, out selectedPath);
-        Marshal.ReleaseComObject(resultItem);
-        return selectedPath ?? "";
-      } finally {
-        Marshal.ReleaseComObject(dlg);
-      }
-    }
-  }
+using System.Text;
+namespace AllNotaNative{
+[ComImport,Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]internal class FileOpenDialogRCW{}
+[ComImport,Guid("42f85136-db7e-439c-85f1-e4075d135fc8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IFileOpenDialog{
+[PreserveSig]int Show([In]IntPtr p);void a();void b();void c();void d();void e();
+void SetOptions([In]uint f);void GetOptions(out uint f);
+void SetDefaultFolder([In,MarshalAs(UnmanagedType.Interface)]IShellItem i);
+void SetFolder([In,MarshalAs(UnmanagedType.Interface)]IShellItem i);
+void GetFolder(out IShellItem i);void GetCurrentSelection(out IShellItem i);
+void SetFileName([In,MarshalAs(UnmanagedType.LPWStr)]string s);void GetFileName([MarshalAs(UnmanagedType.LPWStr)]out string s);
+void SetTitle([In,MarshalAs(UnmanagedType.LPWStr)]string s);void f();void g();void GetResult(out IShellItem i);
 }
+[ComImport,Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IShellItem{void a();void b();void GetDisplayName([In]uint n,[MarshalAs(UnmanagedType.LPWStr)]out string s);void c();void d();}
+public static class FolderPicker{
+const uint FOS=0x868,SIGDN=0x80058000,SWP_NOSIZE=1,SWP_NOMOVE=2,SWP_SHOW=0x40;
+const int HR_CANCEL=unchecked((int)0x800704C7);
+static readonly IntPtr HWND_TOPMOST=new IntPtr(-1);
+delegate bool EnumProc(IntPtr h,IntPtr l);
+delegate void TimerProc(IntPtr h,uint m,UIntPtr id,uint t);
+[StructLayout(LayoutKind.Sequential)]struct RECT{public int L,T,R,B;}
+[StructLayout(LayoutKind.Sequential)]struct MI{public int cb;public RECT mon,work;public uint fl;}
+[DllImport("shell32.dll",CharSet=CharSet.Unicode,PreserveSig=true)]static extern int SHCreateItemFromParsingName(string p,IntPtr b,[MarshalAs(UnmanagedType.LPStruct)]Guid g,out IShellItem v);
+[DllImport("kernel32.dll")]static extern uint GetCurrentProcessId();
+[DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")]static extern bool EnumWindows(EnumProc f,IntPtr l);
+[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,StringBuilder s,int n);
+[DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,out RECT r);
+[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")]static extern IntPtr MonitorFromWindow(IntPtr h,uint f);
+[DllImport("user32.dll")]static extern bool GetMonitorInfo(IntPtr m,ref MI i);
+[DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint f);
+[DllImport("user32.dll")]static extern bool ShowWindow(IntPtr h,int c);
+[DllImport("user32.dll")]static extern bool BringWindowToTop(IntPtr h);
+[DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")]static extern IntPtr SetActiveWindow(IntPtr h);
+[DllImport("user32.dll")]static extern bool AttachThreadInput(uint a,uint b,bool f);
+[DllImport("user32.dll")]static extern UIntPtr SetTimer(IntPtr h,UIntPtr id,uint ms,TimerProc f);
+[DllImport("user32.dll")]static extern bool KillTimer(IntPtr h,UIntPtr id);
+static IntPtr FindDlg(uint targetPid){
+IntPtr found=IntPtr.Zero;
+EnumWindows((h,l)=>{
+if(!IsWindowVisible(h))return true;
+uint pid;GetWindowThreadProcessId(h,out pid);
+if(pid!=targetPid)return true;
+var sb=new StringBuilder(32);GetClassName(h,sb,32);
+if(sb.ToString()=="#32770"){found=h;return false;}
+return true;
+},IntPtr.Zero);
+return found;
+}
+static bool Promote(IntPtr hDlg,IntPtr refWnd,bool center){
+if(hDlg==IntPtr.Zero)return false;
+ShowWindow(hDlg,IsIconic(hDlg)?9:5);
+uint fl=SWP_NOSIZE|SWP_SHOW;int tx=0,ty=0;bool moved=false;
+if(center){
+RECT r;
+if(GetWindowRect(hDlg,out r)&&(r.R-r.L)>120&&(r.B-r.T)>120){
+IntPtr mon=MonitorFromWindow(refWnd!=IntPtr.Zero?refWnd:hDlg,2);
+var mi=new MI();mi.cb=Marshal.SizeOf(typeof(MI));
+if(mon!=IntPtr.Zero&&GetMonitorInfo(mon,ref mi)){
+tx=mi.work.L+Math.Max(0,((mi.work.R-mi.work.L)-(r.R-r.L))/2);
+ty=mi.work.T+Math.Max(0,((mi.work.B-mi.work.T)-(r.B-r.T))/2);
+moved=true;
+}}}
+if(!moved)fl|=SWP_NOMOVE;
+SetWindowPos(hDlg,HWND_TOPMOST,tx,ty,0,0,fl);
+IntPtr fg=GetForegroundWindow();uint p1,p2;
+uint fgT=fg!=IntPtr.Zero?GetWindowThreadProcessId(fg,out p1):0;
+uint curT=GetCurrentThreadId(),dlgT=GetWindowThreadProcessId(hDlg,out p2);
+bool a1=false,a2=false;
+try{
+if(fgT!=0&&fgT!=curT)a1=AttachThreadInput(curT,fgT,true);
+if(dlgT!=0&&dlgT!=curT)a2=AttachThreadInput(curT,dlgT,true);
+BringWindowToTop(hDlg);SetForegroundWindow(hDlg);SetActiveWindow(hDlg);
+}finally{
+if(a2)AttachThreadInput(curT,dlgT,false);
+if(a1)AttachThreadInput(curT,fgT,false);
+}
+return true;
+}
+public static bool FocusExistingDialog(uint pid){var h=FindDlg(pid);return h!=IntPtr.Zero&&Promote(h,IntPtr.Zero,false);}
+public static bool VerifyComReady(){var d=(IFileOpenDialog)(new FileOpenDialogRCW());Marshal.ReleaseComObject(d);return true;}
+public static T RunWithPromotion<T>(Func<T> fn){
+IntPtr prevFg=GetForegroundWindow();uint selfPid=GetCurrentProcessId();
+int n=0,ok=0;UIntPtr tid=UIntPtr.Zero;
+TimerProc cb=(h,m,id,t)=>{
+n++;var d=FindDlg(selfPid);
+if(d!=IntPtr.Zero){Promote(d,prevFg,ok==0);ok++;if(ok>=2&&tid!=UIntPtr.Zero){KillTimer(IntPtr.Zero,tid);tid=UIntPtr.Zero;}}
+else if(n>=75&&tid!=UIntPtr.Zero){KillTimer(IntPtr.Zero,tid);tid=UIntPtr.Zero;}
+};
+tid=SetTimer(IntPtr.Zero,UIntPtr.Zero,40,cb);
+try{return fn();}finally{if(tid!=UIntPtr.Zero)KillTimer(IntPtr.Zero,tid);GC.KeepAlive(cb);}
+}
+public static string Show(string title,string initDir){
+return RunWithPromotion(()=>{
+var d=(IFileOpenDialog)(new FileOpenDialogRCW());
+try{
+uint o;d.GetOptions(out o);d.SetOptions(o|FOS);
+if(!string.IsNullOrWhiteSpace(title))d.SetTitle(title);
+if(!string.IsNullOrWhiteSpace(initDir)){
+IShellItem it;if(SHCreateItemFromParsingName(initDir,IntPtr.Zero,typeof(IShellItem).GUID,out it)==0&&it!=null){d.SetFolder(it);Marshal.ReleaseComObject(it);}
+}
+int hr=d.Show(IntPtr.Zero);if(hr==HR_CANCEL)return "";if(hr!=0)Marshal.ThrowExceptionForHR(hr);
+IShellItem res;d.GetResult(out res);string s;res.GetDisplayName(SIGDN,out s);Marshal.ReleaseComObject(res);
+return s??"";
+}finally{Marshal.ReleaseComObject(d);}
+});
+}}}
 '@
-
-Add-Type -TypeDefinition $csCode
-
-if ($env:ALLNOTA_PICKER_VERIFY_ONLY -eq '1') {
-  $ready = [AllNotaNative.FolderPicker]::VerifyComReady()
-  Write-Output (ConvertTo-Json -Compress @{ ok = $ready; verifyOnly = $true })
-  exit 0
+Add-Type -TypeDefinition $cs
+if($env:ALLNOTA_PICKER_VERIFY_ONLY -eq '1'){Write-Output(ConvertTo-Json -Compress @{ok=[AllNotaNative.FolderPicker]::VerifyComReady();verifyOnly=$true});exit 0}
+if($env:ALLNOTA_PICKER_FOCUS_PID -match '^[0-9]+$'){Write-Output(ConvertTo-Json -Compress @{ok=$true;focused=[AllNotaNative.FolderPicker]::FocusExistingDialog([uint32]$env:ALLNOTA_PICKER_FOCUS_PID)});exit 0}
+$title=if($env:ALLNOTA_PICKER_TITLE){$env:ALLNOTA_PICKER_TITLE}else{'选择本地文件夹'}
+$initDir=if($env:ALLNOTA_PICKER_INIT_DIR){$env:ALLNOTA_PICKER_INIT_DIR}else{''}
+$picked=''
+try{$picked=[AllNotaNative.FolderPicker]::Show($title,$initDir)}catch{
+$fb=New-Object System.Windows.Forms.FolderBrowserDialog
+$fb.Description=$title;$fb.ShowNewFolderButton=$true
+if($initDir -and (Test-Path -LiteralPath $initDir)){$fb.SelectedPath=$initDir}
+try{
+$r=[AllNotaNative.FolderPicker]::RunWithPromotion([System.Func[System.Windows.Forms.DialogResult]]{$fb.ShowDialog()})
+if($r -eq [System.Windows.Forms.DialogResult]::OK){$picked=$fb.SelectedPath}
+}finally{$fb.Dispose()}
 }
-
-$title = if ($env:ALLNOTA_PICKER_TITLE) { $env:ALLNOTA_PICKER_TITLE } else { '选择本地文件夹' }
-$initDir = if ($env:ALLNOTA_PICKER_INIT_DIR) { $env:ALLNOTA_PICKER_INIT_DIR } else { '' }
-
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$owner.ShowInTaskbar = $false
-$owner.Width = 0
-$owner.Height = 0
-$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$owner.Location = New-Object System.Drawing.Point(-32000, -32000)
-$owner.Show()
-$owner.Activate()
-
-$picked = ''
-try {
-  try {
-    $picked = [AllNotaNative.FolderPicker]::Show($owner.Handle, $title, $initDir)
-  } catch {
-    $fb = New-Object System.Windows.Forms.FolderBrowserDialog
-    $fb.Description = $title
-    $fb.ShowNewFolderButton = $true
-    if ($initDir -and (Test-Path -LiteralPath $initDir)) {
-      $fb.SelectedPath = $initDir
-    }
-    if ($fb.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
-      $picked = $fb.SelectedPath
-    }
-    $fb.Dispose()
-  }
-} finally {
-  $owner.Close()
-  $owner.Dispose()
-}
-
-if ([string]::IsNullOrWhiteSpace($picked)) {
-  Write-Output (ConvertTo-Json -Compress @{ cancelled = $true; path = $null })
-} else {
-  Write-Output (ConvertTo-Json -Compress @{ cancelled = $false; path = $picked })
-}
+if([string]::IsNullOrWhiteSpace($picked)){Write-Output(ConvertTo-Json -Compress @{cancelled=$true;path=$null})}
+else{Write-Output(ConvertTo-Json -Compress @{cancelled=$false;path=$picked})}
 `;
 
 export function resolveNearestExistingDirectory(rawDir) {
@@ -183,7 +171,32 @@ export function resolveNearestExistingDirectory(rawDir) {
   return '';
 }
 
-function defaultWindowsPickerImpl({ title, initialDir, verifyOnly = false }) {
+function defaultFocusExistingPickerImpl(pid, logger) {
+  if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) {
+    return;
+  }
+  const encoded = Buffer.from(WIN_FOLDER_PICKER_PS_SCRIPT, 'utf16le').toString('base64');
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+      env: {
+        ...process.env,
+        ALLNOTA_PICKER_FOCUS_PID: String(pid),
+      },
+    },
+    (err) => {
+      if (err) {
+        logger?.debug('directory_picker_focus_failed', { error: err });
+      }
+    },
+  );
+}
+
+function defaultWindowsPickerImpl({ title, initialDir, verifyOnly = false, onSpawn = null }) {
   if (process.platform !== 'win32') {
     const err = new Error('当前系统环境不支持 Windows 原生目录选择对话框，请直接输入路径');
     err.code = 'UNSUPPORTED_PLATFORM';
@@ -191,7 +204,7 @@ function defaultWindowsPickerImpl({ title, initialDir, verifyOnly = false }) {
   }
   const encoded = Buffer.from(WIN_FOLDER_PICKER_PS_SCRIPT, 'utf16le').toString('base64');
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
       {
@@ -225,6 +238,9 @@ function defaultWindowsPickerImpl({ title, initialDir, verifyOnly = false }) {
         }
       },
     );
+    if (typeof onSpawn === 'function' && child?.pid) {
+      onSpawn(child.pid);
+    }
   });
 }
 
@@ -236,13 +252,17 @@ export async function pickDirectoryDialog({
   initialDir,
   logger,
   pickerImpl = defaultWindowsPickerImpl,
+  focusExistingImpl = defaultFocusExistingPickerImpl,
 } = {}) {
   const cleanTitle = assertOptionalString(title, 'title', 120) || '选择本地文件夹';
   const cleanInitRaw = assertOptionalString(initialDir, 'initialDir', LIMITS.CONFIG_PATH_MAX_LEN) || '';
   const resolvedInitDir = resolveNearestExistingDirectory(cleanInitRaw);
 
   if (inFlightPickerPromise) {
-    const err = new Error('当前已有一个文件夹选择窗口处于打开状态，请先在弹窗中完成选择或取消');
+    if (activePickerPid && typeof focusExistingImpl === 'function') {
+      focusExistingImpl(activePickerPid, logger);
+    }
+    const err = new Error('当前已有一个文件夹选择窗口处于打开状态（已尝试为您置顶到前台），请先在弹窗中完成选择或取消');
     err.code = 'PICKER_BUSY';
     err.status = 409;
     throw err;
@@ -252,6 +272,9 @@ export async function pickDirectoryDialog({
     const res = await pickerImpl({
       title: cleanTitle,
       initialDir: resolvedInitDir,
+      onSpawn: (pid) => {
+        activePickerPid = pid;
+      },
     });
     const cancelled = Boolean(res?.cancelled) || !res?.path;
     const pickedPath = !cancelled && typeof res.path === 'string' ? path.resolve(res.path.trim()) : null;
@@ -267,6 +290,7 @@ export async function pickDirectoryDialog({
     return await inFlightPickerPromise;
   } finally {
     inFlightPickerPromise = null;
+    activePickerPid = null;
   }
 }
 

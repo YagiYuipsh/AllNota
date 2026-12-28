@@ -16,7 +16,7 @@ import {
 } from '../src/services/config.js';
 import { clearGitStatusCache, getManagedRepos, pullAllManagedReposFfOnly, scanManagedRepos } from '../src/services/git-scanner.js';
 import { saveHandoff } from '../src/services/handoff-service.js';
-import { resolveNearestExistingDirectory, WIN_FOLDER_PICKER_PS_SCRIPT } from '../src/services/launcher.js';
+import { pickDirectoryDialog, resolveNearestExistingDirectory, WIN_FOLDER_PICKER_PS_SCRIPT } from '../src/services/launcher.js';
 
 function initGitRepoWithCommit(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -331,6 +331,7 @@ test('DEV-007 r2: directory picker API, ghost override root filtering, and git c
     // 1. 验证 Windows C# COM 目录选择器脚本在本机 PowerShell 下真实编译与 COM 实例化通过（不弹窗）
     if (process.platform === 'win32') {
       const encoded = Buffer.from(WIN_FOLDER_PICKER_PS_SCRIPT, 'utf16le').toString('base64');
+      assert.ok(encoded.length < 24000, `EncodedCommand 过长 (${encoded.length})，可能触发 Windows ENAMETOOLONG`);
       const verifyStdout = execFileSync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
@@ -344,7 +345,48 @@ test('DEV-007 r2: directory picker API, ghost override root filtering, and git c
       const verifyParsed = JSON.parse(verifyStdout.split(/\r?\n/).pop());
       assert.equal(verifyParsed.ok, true);
       assert.equal(verifyParsed.verifyOnly, true);
+
+      // 同时校验 TS-005 前台置顶唤醒分支可正常编译执行（不存在的 PID 返回 focused: false）
+      const focusStdout = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+        {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          env: { ...process.env, ALLNOTA_PICKER_FOCUS_PID: '999999' },
+        },
+      ).trim();
+      const focusParsed = JSON.parse(focusStdout.split(/\r?\n/).pop());
+      assert.equal(focusParsed.ok, true);
+      assert.equal(focusParsed.focused, false);
     }
+
+    // 1b. 验证 PICKER_BUSY 时会尝试置顶唤醒已打开的弹窗 PID
+    let releaseDirectHold = null;
+    const focusedPids = [];
+    const directHoldPromise = pickDirectoryDialog({
+      title: 'DIRECT_HOLD',
+      pickerImpl: async ({ onSpawn }) => {
+        onSpawn?.(424242);
+        await new Promise((resolve) => {
+          releaseDirectHold = resolve;
+        });
+        return { cancelled: true, path: null };
+      },
+      focusExistingImpl: (pid) => focusedPids.push(pid),
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    await assert.rejects(
+      () => pickDirectoryDialog({
+        title: 'SECOND_DIRECT',
+        focusExistingImpl: (pid) => focusedPids.push(pid),
+      }),
+      (err) => err.code === 'PICKER_BUSY' && err.status === 409,
+    );
+    assert.deepEqual(focusedPids, [424242]);
+    releaseDirectHold();
+    await directHoldPromise;
 
     // 2. resolveNearestExistingDirectory 自动回退到最近存在的父目录
     assert.equal(

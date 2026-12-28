@@ -9,6 +9,29 @@
 
 ---
 
+## TS-005 · 2026-12-28 · 点击设置页「📂 选择...」目录按钮无弹窗可见，再次点击报 `409 PICKER_BUSY`
+
+- **排查编号**：`TS-005`
+- **关联分支**：`fix/TS-005-folder-picker-foreground`
+- **现象**：在设置弹窗中点击 `workspaceRoot` 等字段的「📂 选择...」按钮后，屏幕上未见文件夹选择窗口弹出；再次点击时日志记录 `POST /api/pick-directory` 返回 `409 PICKER_BUSY`（“当前已有一个文件夹选择窗口处于打开状态”）。
+- **排查过程**：
+  1. 检查 `logs/web-20261228.jsonl`，确认首次 `POST /api/pick-directory` 持续挂起未返回，后续点击全部命中并发锁 `409 PICKER_BUSY`。
+  2. 检查运行进程，发现 `server.js` 拉起的 `powershell.exe -NoProfile -NonInteractive -STA -EncodedCommand ...` 仍在运行。
+  3. 通过 Win32 `EnumWindows` / `GetWindowLong` 枚举该子进程顶层窗口，发现对话框 `#32770` 实际已创建且 `Visible=True`，但：
+     - Z-order 位于第 15 层，被浏览器等窗口完全遮挡；
+     - 对话框与隐形 WinForms Owner 的 `WS_EX_TOPMOST` 均为 `False`；
+     - 因 Owner 设置了 `ShowInTaskbar = false` 且 `Location = (-32000, -32000)`，对话框在任务栏完全隐身且坐标被夹紧贴死左上角 `(0, 0)`。
+- **根本原因**：
+  1. **后台无窗口进程的前台锁 + 隐形 Owner 副作用**：`server.js` 与 `powershell.exe` 均以 `windowsHide: true` 在后台运行，受 Windows Foreground Lock 限制；通过 `ShowInTaskbar = false` 的离屏 WinForms 窗口作为 `IFileOpenDialog.Show(ownerHwnd)` 父窗口时，`TopMost` 未传递到模态对话框且剥夺了任务栏按钮，导致窗口静默沉在浏览器后方无法被发现。
+  2. **缺少已有弹窗唤醒兜底**：重复点击触发 `409 PICKER_BUSY` 时仅返回错误提示，未尝试将已打开的弹窗重新拉回前台。
+- **修复方案**（`src/services/launcher.js`）：
+  1. 移除离屏隐形 WinForms Owner，改为 `IFileOpenDialog.Show(IntPtr.Zero)`（及降级 `FolderBrowserDialog.ShowDialog()`），保留对话框天然的任务栏与 Alt+Tab 可见性。
+  2. 在 `AllNotaNative.FolderPicker` 中通过同 STA 线程 Win32 `SetTimer` 在 `#32770` 对话框出现瞬间执行 `SetWindowPos(HWND_TOPMOST)` + 居中至点击前前台窗口所在显示器工作区 + `AttachThreadInput` / `BringWindowToTop` / `SetForegroundWindow`，突破后台进程前台锁。
+  3. 在 `launcher.js` 中记录活跃目录选择子进程 `activePickerPid`，当重复点击命中 `409 PICKER_BUSY` 时异步触发 `ALLNOTA_PICKER_FOCUS_PID` 将已有弹窗恢复并重新置顶到前台；同时保持脚本静态精简（UTF-16LE Base64 长度约 20.9KB，远低于 Windows `CreateProcess` 32KB 命令行上限，避免 `ENAMETOOLONG`）。
+  4. `tests/local-paths.test.js` 补充 `EncodedCommand` 长度护栏、`ALLNOTA_PICKER_FOCUS_PID` 真机编译校验与 `PICKER_BUSY` 自动唤醒单测；真机实测确认弹窗 `FG=True`、`TopMost=True`、`Owner=0` 且居中于屏幕。
+
+---
+
 ## TS-004 · 2026-12-24 · 日志、文件名与同步提交时间默认输出 UTC 零时区（非北京时间 `+08:00`）
 
 - **排查编号**：`TS-004`
