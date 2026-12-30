@@ -301,6 +301,7 @@ Web 端与 Agent MCP 端能力一一对应，读写同一份 `dataDir` 实时互
 
 ```text
 AllNota/
+├── LICENSE                       # GNU AGPL v3.0 开源许可证
 ├── AGENTS.md                     # 项目架构红线与 DEV-XXX / TS-XXX 强制开发规范
 ├── README.md                     # 快速上手命令与 Google Drive 双机同步指南
 ├── start.bat                     # 纯 ASCII + CRLF Windows 双击启动入口
@@ -310,7 +311,7 @@ AllNota/
 │   └── academic-meta.json        # 默认课程忽略目录正则与外链结构
 ├── docs/
 │   ├── architecture.md           # 系统架构图、模块拓扑、数据解耦与安全边界文档（本文档）
-│   ├── dev-log.md                # 功能迭代演进档案（DEV-001 ~ DEV-012+）
+│   ├── dev-log.md                # 功能迭代演进档案（DEV-001 ~ DEV-013+）
 │   └── troubleshooting-log.md    # 历史故障排查与修复档案（TS-XXX）
 ├── skills/
 │   └── allnota/SKILL.md          # 跨 Agent 标准使用手册与工作流（单一事实来源，兼容 Antigravity/Claude/Codex 等）
@@ -327,5 +328,5 @@ AllNota/
 │   └── public/                   # 零构建模块化前端（index.html + 原生 ESM + 分层双主题 CSS）
 │       ├── js/                   # app.js 路由、api.js、core/* 核心状态与动作、modals/* 共享弹窗
 │       └── pages/                # overview / academic / sync / timeline 四大独立视图目录
-└── tests/                        # 基于 node:test 的全套零依赖单元与端到端回归测试（11 个测试集）
+└── tests/                        # 基于 node:test 的全套零依赖单元与端到端回归测试（13 个测试文件 / 42 个用例）
 ```
