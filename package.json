@@ -2,13 +2,18 @@
   "name": "allnota",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "AllNota — 个人多任务管理工作台（零依赖 Node.js Web + 内置 MCP Server）",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YagiYuipsh/AllNota.git"
+  },
   "scripts": {
     "start": "node src/server.js",
     "mcp": "node src/mcp-server.js",
     "doctor": "node src/doctor.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests"
   },
   "engines": {
     "node": ">=20.0.0"

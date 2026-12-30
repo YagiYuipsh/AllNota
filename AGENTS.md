@@ -31,7 +31,7 @@
    - **故障排查 / Bug 修复（`TS-XXX`）**：在 `docs/troubleshooting-log.md` 顶部分配递增代号（如 `TS-005`），记录现象、根因与方案，切出分支 `fix/TS-XXX-<short-slug>`（运行态排障同步检查 `logs/*.jsonl` 与 `node src/doctor.js`）。
    - **同代号已合并后的二次补充 / 修补**：若某代号已合并回 `main`，后续针对同一代号追加改动或补丁时，必须使用带轮次后缀的新分支名（如 `feat/DEV-007-r2-<short-slug>`、`fix/TS-005-r2-<short-slug>`）与首次分支明确区分，切勿复用首次同名分支，并在文档对应代号下同步补充说明。
 2. **验证与关联 Commit**（先给出建议，经用户确认后执行提交）：
-   - 运行 `node --test tests/*.test.js` 确认全部单测通过。
+   - 运行 `node --test tests`（或 `npm test`）确认全部单测通过。
    - Commit Message 必须携带代号后缀：
      - 功能：`feat(<scope>): <summary> [DEV-XXX]`
      - 修复：`fix(<scope>): <summary> [TS-XXX]`

@@ -19,6 +19,13 @@
 - **AllNota Handoff**：短期会话交接上下文（刚做完什么、关键决策、下一步，≤15 行）。
 - **各项目 `STATUS.md` / `PLAN.md`**：长期项目架构与阶段里程碑（日常交接不改写其他项目仓库）。
 
+## 运行环境要求
+
+- **操作系统**：Windows 10 / 11（`start.bat`、`explorer.exe /select,` 安全定位、原生 `IFileOpenDialog` 目录选择器及 `scripts/*.ps1` 部署脚本均面向 Windows 原生环境）
+- **Node.js**：`>= 20.0.0`（100% 原生模块实现，无需 `npm install` 安装任何第三方依赖）
+- **Git**：已加入系统 `PATH`（供多仓状态扫描、安全快进拉取与受控推送调用）
+- **跨设备同步（可选）**：Google Drive 桌面版（或其他支持本地离线文件夹挂载的云盘，用于同步 `dataDir`）
+
 ## 快速命令（零 `npm install`）
 
 ```powershell
@@ -30,8 +37,8 @@ node src/server.js
 # 2. 运行自检（排查路径、Node 版本、MCP 配置、数据目录可写性、端口）
 node src/doctor.js
 
-# 3. 运行全套零依赖单元测试
-node --test tests/*.test.js
+# 3. 运行全套零依赖单元测试（或直接运行 npm test）
+node --test tests
 
 # 4. 将本机 AllNota MCP 注册到 ~/.gemini/config/mcp_config.json，并同步跨 Agent Skill
 powershell -ExecutionPolicy Bypass -File scripts/setup-mcp.ps1
@@ -60,3 +67,7 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-skill.ps1
    - `工作台数据目录 (dataDir)`：填入这台电脑上对应的 `AllNota-Data` 路径（盘符或“我的云端硬盘 / My Drive”中英文名称按这台电脑实际情况填）
    - `学习资料根目录 (academicRoot)`：填这台电脑的学习资料根目录路径
    - 点击 **保存本机配置** —— AllNota 检测到目录里已有同步下来的 `workspace.json`，会**直接接入复用，绝不覆盖已有数据**。
+
+## 开源协议
+
+本项目采用 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 协议开源。

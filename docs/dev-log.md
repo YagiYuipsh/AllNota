@@ -6,6 +6,18 @@
 
 ---
 
+## DEV-013 · 2026-12-31 · 公开仓库规范化打磨（AGPL-3.0 开源许可证、Windows Node 20 测试命令兼容与环境说明）
+
+- **开发代号**：`DEV-013`
+- **关联分支**：`feat/DEV-013-public-release-polish`
+- **需求背景**：在将 `AllNota` 仓库公开前完成全量隐私与安全审计后，补齐开源许可证（`GNU AGPL-3.0`）、修复 Windows + Node 20 下 `npm test` 通配符未展开问题，并完善面向公开读者的运行环境说明与文档目录树统计。
+- **核心改动**：
+  1. `LICENSE` & `package.json`：新增标准 `GNU Affero General Public License v3.0`（`AGPL-3.0-only`）许可证全文，并在 `package.json` 补充 `license` 与 `repository` 元数据。
+  2. `package.json`、`README.md` & `AGENTS.md`：将单测命令从依赖 Shell 通配展开的 `node --test tests/*.test.js` 统一改为跨平台原生目录扫描 `node --test tests`，解决 Windows `cmd.exe` / PowerShell + Node 20 下 `npm test` 找不到字面路径 `*.test.js` 的问题。
+  3. `README.md` & `docs/architecture.md`：在 `README.md` 补充 Windows 10/11 + Node.js >= 20 + Git 运行环境要求与 AGPL-3.0 协议章节；在 `docs/architecture.md` 目录树中补充 `LICENSE` 并同步测试规模说明（13 个测试文件 / 42 个用例）。
+
+---
+
 ## DEV-012 · 2026-12-27 · 跨 Agent 标准 Skill（`skills/allnota/SKILL.md`）、MCP 协议 `instructions` 与多 Agent 一键同步脚本
 
 - **开发代号**：`DEV-012`
